@@ -614,6 +614,13 @@ button.abandon-btn:disabled { opacity: 0.55; }
   padding: 18px 16px 16px;
   box-shadow: var(--shadow);
 }
+.dialog.add-sheet {
+  max-height: min(720px, calc(100dvh - 96px));
+  overflow: auto;
+}
+.draft-players { display: grid; gap: 8px; }
+.draft-row { display: grid; grid-template-columns: minmax(0, 1fr) 64px 36px; gap: 8px; align-items: center; }
+.draft-row .shirt { width: 64px; }
 .dialog h2 { margin: 0 0 8px; font-size: 20px; letter-spacing: -0.03em; text-transform: none; }
 .dialog p { margin: 0; color: var(--muted); }
 .dialog-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 16px; align-items: stretch; }

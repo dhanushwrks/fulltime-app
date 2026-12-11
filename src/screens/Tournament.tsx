@@ -1,7 +1,7 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from "react"
 import { Link, useNavigate, useParams } from "react-router-dom"
 import { ConfirmDialog } from "../components/ConfirmDialog"
-import { Loader } from "../components/Loader"
+import { Loader, Spinner } from "../components/Loader"
 import { Console } from "../components/Console"
 import { TeamBadge } from "../components/TeamBadge"
 import { adminCall, loadBoard } from "../lib/api"
@@ -335,7 +335,7 @@ function TeamsPanel({ board, onSaved }: { board: Board; onSaved: () => Promise<u
   const { isAdmin } = useSession()
   const [editing, setEditing] = useState<number | null>(null)
   const [playerEdit, setPlayerEdit] = useState<Player | null>(null)
-  const [teamName, setTeamName] = useState("")
+  const [addOpen, setAddOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<Confirm | null>(null)
@@ -358,6 +358,13 @@ function TeamsPanel({ board, onSaved }: { board: Board; onSaved: () => Promise<u
 
   return (
     <div className="panel">
+      {isAdmin ? (
+        <div className="inset">
+          <button className="go-btn" type="button" disabled={busy} onClick={() => setAddOpen(true)}>
+            Add team
+          </button>
+        </div>
+      ) : null}
       {busy ? <Loader label="Saving" compact /> : null}
       {error ? <p className="error inset">{error}</p> : null}
       {board.teams.length === 0 ? <p className="empty inset">No teams yet.</p> : null}
@@ -456,29 +463,6 @@ function TeamsPanel({ board, onSaved }: { board: Board; onSaved: () => Promise<u
           ) : null}
         </article>
       ))}
-      {isAdmin ? (
-        <form
-          className="team-card add-team"
-          onSubmit={(event) => {
-            event.preventDefault()
-            const name = teamName.trim().replace(/\s+/g, " ")
-            if (board.teams.some((team) => team.name.toLowerCase() === name.toLowerCase())) {
-              setError("That team name is already in this tournament")
-              return
-            }
-            setTeamName("")
-            void run({ action: "createTeam", tournamentId: board.tournament.id, name })
-          }}
-        >
-          <label>
-            Add a team
-            <input value={teamName} required maxLength={60} placeholder="Team name" onChange={(event) => setTeamName(event.target.value)} />
-          </label>
-          <button className="go-btn" type="submit" disabled={busy}>
-            Add team
-          </button>
-        </form>
-      ) : null}
       {isAdmin && board.teams.length >= 2 ? (
         <div className="inset">
         <button
@@ -512,6 +496,290 @@ function TeamsPanel({ board, onSaved }: { board: Board; onSaved: () => Promise<u
           onConfirm={async () => {
             await run(confirm.payload)
             setConfirm(null)
+          }}
+        />
+      ) : null}
+      {addOpen ? (
+        <AddTeamDialog
+          tournamentId={board.tournament.id}
+          teams={board.teams}
+          roster={(board.tournament.player_count ?? 11) + (board.tournament.sub_count ?? 7)}
+          onClose={() => setAddOpen(false)}
+          onSaved={onSaved}
+        />
+      ) : null}
+    </div>
+  )
+}
+
+type DraftPlayer = { key: number; name: string; shirt: string }
+
+function checkedDraft(rows: DraftPlayer[], roster: number) {
+  const filled = rows
+    .map((row) => ({ name: row.name.trim().replace(/\s+/g, " "), shirt: row.shirt.trim() }))
+    .filter((row) => row.name || row.shirt)
+  if (filled.length > roster) return { error: `A team can list ${roster} players` }
+  const names = new Set<string>()
+  const shirts = new Set<number>()
+  const players: Array<{ name: string; shirtNumber: number | null }> = []
+  for (const row of filled) {
+    if (!row.name) return { error: "Each player needs a name" }
+    if (names.has(row.name.toLowerCase())) return { error: `${row.name} is listed twice` }
+    names.add(row.name.toLowerCase())
+    if (row.shirt === "") {
+      players.push({ name: row.name, shirtNumber: null })
+      continue
+    }
+    const shirt = Number(row.shirt)
+    if (!Number.isInteger(shirt) || shirt < 1 || shirt > 99) return { error: "Shirt numbers are 1–99" }
+    if (shirts.has(shirt)) return { error: `Shirt ${shirt} is used twice` }
+    shirts.add(shirt)
+    players.push({ name: row.name, shirtNumber: shirt })
+  }
+  return { players }
+}
+
+function AddTeamDialog({
+  tournamentId,
+  teams,
+  roster,
+  onClose,
+  onSaved,
+}: {
+  tournamentId: number
+  teams: Team[]
+  roster: number
+  onClose: () => void
+  onSaved: () => Promise<unknown>
+}) {
+  const [mode, setMode] = useState<"one" | "file">("one")
+  const [teamName, setTeamName] = useState("")
+  const [rows, setRows] = useState<DraftPlayer[]>([{ key: 1, name: "", shirt: "" }])
+  const [nextKey, setNextKey] = useState(2)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [pendingCsv, setPendingCsv] = useState<string | null>(null)
+  const [csvCounts, setCsvCounts] = useState({ teams: 0, players: 0 })
+  const titleId = "add-team-title"
+
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape" && !busy && !pendingCsv) onClose()
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [busy, onClose, pendingCsv])
+
+  function updateRow(key: number, patch: Partial<DraftPlayer>) {
+    setRows((current) => current.map((row) => (row.key === key ? { ...row, ...patch } : row)))
+  }
+
+  async function saveTeam(event: FormEvent) {
+    event.preventDefault()
+    const name = teamName.trim().replace(/\s+/g, " ")
+    if (!name) {
+      setError("Team name is required")
+      return
+    }
+    if (teams.some((team) => team.name.toLowerCase() === name.toLowerCase())) {
+      setError("That team name is already in this tournament")
+      return
+    }
+    const draft = checkedDraft(rows, roster)
+    if ("error" in draft) {
+      setError(draft.error ?? "Check the players")
+      return
+    }
+    setBusy(true)
+    setError(null)
+    let teamId: number | null = null
+    try {
+      const created = await adminCall({ action: "createTeam", tournamentId, name })
+      teamId = Number(created?.team?.id)
+      if (!Number.isInteger(teamId)) throw new Error("Could not save the team")
+      for (const player of draft.players ?? []) {
+        await adminCall({ action: "createPlayer", teamId, name: player.name, shirtNumber: player.shirtNumber })
+      }
+      await onSaved()
+      onClose()
+    } catch (reason) {
+      await onSaved().catch(() => undefined)
+      const message = reason instanceof Error ? reason.message : "Could not save"
+      setError(teamId == null ? message : `${message} The team is saved. Close this and use Edit to finish the players.`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function onImport(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    event.target.value = ""
+    if (!file) return
+    setError(null)
+    let csv = ""
+    try {
+      csv = await file.text()
+    } catch {
+      setError("Could not read that file")
+      return
+    }
+    const parsed = parseRosterCsv(csv)
+    if ("error" in parsed) {
+      setError(parsed.error)
+      return
+    }
+    const named = uniqueTeamNames(parsed.rows)
+    if ("error" in named) {
+      setError(named.error)
+      return
+    }
+    const clash = teams.find((team) => named.names.some((item) => item.toLowerCase() === team.name.toLowerCase()))
+    if (clash) {
+      setError(`${clash.name} is already in this tournament`)
+      return
+    }
+    setCsvCounts({ teams: named.names.length, players: parsed.rows.length })
+    setPendingCsv(csv)
+  }
+
+  async function loadCsv() {
+    if (!pendingCsv) return
+    setBusy(true)
+    setError(null)
+    try {
+      await adminCall({ action: "importTeams", tournamentId, csv: pendingCsv })
+      setPendingCsv(null)
+      await onSaved()
+      onClose()
+    } catch (reason) {
+      setPendingCsv(null)
+      setError(reason instanceof Error ? reason.message : "Could not import")
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function downloadTemplate() {
+    const blob = new Blob([CSV_TEMPLATE], { type: "text/csv" })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement("a")
+    link.href = url
+    link.download = "fulltime-teams.csv"
+    link.click()
+    URL.revokeObjectURL(url)
+  }
+
+  return (
+    <div
+      className="dialog-back"
+      role="presentation"
+      onClick={() => {
+        if (!busy && !pendingCsv) onClose()
+      }}
+    >
+      <div
+        className="dialog add-sheet"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        onClick={(event) => event.stopPropagation()}
+      >
+        <h2 id={titleId}>Add team</h2>
+        <div className="segment squad-tabs" role="tablist" aria-label="How to add">
+          <button type="button" aria-pressed={mode === "one"} onClick={() => setMode("one")}>
+            Name and players
+          </button>
+          <button type="button" aria-pressed={mode === "file"} onClick={() => setMode("file")}>
+            Import file
+          </button>
+        </div>
+        {mode === "one" ? (
+          <form className="form" onSubmit={saveTeam}>
+            <label>
+              Team name
+              <input value={teamName} required maxLength={60} placeholder="Team name" onChange={(event) => setTeamName(event.target.value)} />
+            </label>
+            <div className="draft-players">
+              {rows.map((row, index) => (
+                <div className="draft-row" key={row.key}>
+                  <input
+                    placeholder={`Player ${index + 1}`}
+                    aria-label={`Player ${index + 1}`}
+                    maxLength={60}
+                    value={row.name}
+                    onChange={(event) => updateRow(row.key, { name: event.target.value })}
+                  />
+                  <input
+                    className="shirt"
+                    placeholder="#"
+                    inputMode="numeric"
+                    aria-label={`Shirt for player ${index + 1}`}
+                    value={row.shirt}
+                    onChange={(event) => updateRow(row.key, { shirt: event.target.value })}
+                  />
+                  <button
+                    type="button"
+                    className="chip-x"
+                    aria-label={`Remove player ${index + 1}`}
+                    disabled={busy}
+                    onClick={() => setRows((current) => (current.length === 1 ? [{ ...current[0], name: "", shirt: "" }] : current.filter((item) => item.key !== row.key)))}
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+            </div>
+            <button
+              type="button"
+              className="ghost wide"
+              disabled={busy || rows.length >= roster}
+              onClick={() => {
+                setRows((current) => [...current, { key: nextKey, name: "", shirt: "" }])
+                setNextKey((key) => key + 1)
+              }}
+            >
+              Add another player
+            </button>
+            {error ? <p className="error" role="alert">{error}</p> : null}
+            <div className="dialog-actions">
+              <button type="button" className="secondary" disabled={busy} onClick={onClose}>
+                Cancel
+              </button>
+              <button type="submit" className="go-btn" disabled={busy}>
+                {busy ? <Spinner /> : null}
+                {busy ? "Saving" : "Add team"}
+              </button>
+            </div>
+          </form>
+        ) : (
+          <div className="form">
+            <p className="muted">One CSV can hold many teams. The header row is team, player, shirt. Shirt is optional, from 1 to 99.</p>
+            <button type="button" className="secondary" onClick={downloadTemplate}>
+              Download template
+            </button>
+            <label className="file">
+              CSV file
+              <input type="file" accept=".csv,text/csv" disabled={busy} onChange={onImport} />
+            </label>
+            {error ? <p className="error" role="alert">{error}</p> : null}
+            <button type="button" className="secondary" disabled={busy} onClick={onClose}>
+              Cancel
+            </button>
+          </div>
+        )}
+      </div>
+      {pendingCsv ? (
+        <ConfirmDialog
+          title={`Load ${csvCounts.teams} teams and ${csvCounts.players} players?`}
+          body="This adds those teams and players. Generate fixtures when the squads are in."
+          confirmLabel="Load"
+          busy={busy}
+          danger={false}
+          onCancel={() => {
+            if (!busy) setPendingCsv(null)
+          }}
+          onConfirm={() => {
+            void loadCsv()
           }}
         />
       ) : null}
@@ -573,8 +841,6 @@ function SettingsPanel({ board, onSaved }: { board: Board; onSaved: (board: Boar
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [note, setNote] = useState<string | null>(null)
-  const [pendingCsv, setPendingCsv] = useState<string | null>(null)
-  const [csvCounts, setCsvCounts] = useState({ teams: 0, players: 0 })
   const roster = playerCount + subCount
 
   useEffect(() => {
@@ -610,67 +876,6 @@ function SettingsPanel({ board, onSaved }: { board: Board; onSaved: (board: Boar
     } finally {
       setBusy(false)
     }
-  }
-
-  async function onImport(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0]
-    event.target.value = ""
-    if (!file) return
-    setError(null)
-    setNote(null)
-    let csv = ""
-    try {
-      csv = await file.text()
-    } catch {
-      setError("Could not read that file")
-      return
-    }
-    const parsed = parseRosterCsv(csv)
-    if ("error" in parsed) {
-      setError(parsed.error)
-      return
-    }
-    const named = uniqueTeamNames(parsed.rows)
-    if ("error" in named) {
-      setError(named.error)
-      return
-    }
-    const clash = board.teams.find((team) => named.names.some((name) => name.toLowerCase() === team.name.toLowerCase()))
-    if (clash) {
-      setError(`${clash.name} is already in this tournament`)
-      return
-    }
-    setCsvCounts({ teams: named.names.length, players: parsed.rows.length })
-    setPendingCsv(csv)
-  }
-
-  async function loadCsv() {
-    if (!pendingCsv) return
-    setBusy(true)
-    setError(null)
-    setNote(null)
-    try {
-      const result = await adminCall({ action: "importTeams", tournamentId: board.tournament.id, csv: pendingCsv })
-      const players = typeof result.players === "number" ? result.players : 0
-      const teams = typeof result.teams === "number" ? result.teams : 0
-      setPendingCsv(null)
-      await refresh(`Imported ${players} player${players === 1 ? "" : "s"} on ${teams} team${teams === 1 ? "" : "s"}.`)
-    } catch (reason) {
-      setPendingCsv(null)
-      setError(reason instanceof Error ? reason.message : "Could not import")
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  function downloadTemplate() {
-    const blob = new Blob([CSV_TEMPLATE], { type: "text/csv" })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement("a")
-    link.href = url
-    link.download = "fulltime-teams.csv"
-    link.click()
-    URL.revokeObjectURL(url)
   }
 
   return (
@@ -719,18 +924,6 @@ function SettingsPanel({ board, onSaved }: { board: Board; onSaved: (board: Boar
               Save
             </button>
           </form>
-          <section className="team-card">
-            <h2>Import CSV</h2>
-            <p className="muted">One file can hold many teams. The header row is team, player, shirt. Shirt is optional, from 1 to 99.</p>
-            <pre className="csv">{CSV_TEMPLATE}</pre>
-            <button type="button" className="secondary" onClick={downloadTemplate}>
-              Download template
-            </button>
-            <label className="file">
-              CSV file
-              <input type="file" accept=".csv,text/csv" disabled={busy} onChange={onImport} />
-            </label>
-          </section>
           <p className="inset">
             <Link to={`/admin/t/${board.tournament.id}`}>Open the full desk</Link>
           </p>
@@ -741,21 +934,6 @@ function SettingsPanel({ board, onSaved }: { board: Board; onSaved: (board: Boar
       {busy ? <Loader label="Saving" compact /> : null}
       {note ? <p className="ok inset">{note}</p> : null}
       {error ? <p className="error inset">{error}</p> : null}
-      {pendingCsv ? (
-        <ConfirmDialog
-          title={`Load ${csvCounts.teams} teams and ${csvCounts.players} players?`}
-          body="This adds those teams and players. Generate fixtures from Teams when the squads are in."
-          confirmLabel="Load"
-          busy={busy}
-          danger={false}
-          onCancel={() => {
-            if (!busy) setPendingCsv(null)
-          }}
-          onConfirm={() => {
-            void loadCsv()
-          }}
-        />
-      ) : null}
     </div>
   )
 }
