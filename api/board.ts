@@ -31,6 +31,8 @@ type MatchRow = {
   home_xi?: number[] | null
   away_xi?: number[] | null
   abandon_reason?: string | null
+  stage?: string | null
+  kickoff_at?: string | null
   home: { id: number; name: string } | { id: number; name: string }[] | null
   away: { id: number; name: string } | { id: number; name: string }[] | null
 }
@@ -64,7 +66,7 @@ function missingColumn(message: string) {
 
 function explain(message: string) {
   if (
-    /player_count|sub_count|extra_minutes|paused_at|home_xi|away_xi|replacement_player_id|assist_player_id|abandon_reason|start_date|location|fixture_type|stage|played_seconds|first_added|second_added|half_seconds|full_seconds|first_added_at|second_added_at|clock_seconds|second_started_at/i.test(message) &&
+    /player_count|sub_count|extra_minutes|paused_at|home_xi|away_xi|replacement_player_id|assist_player_id|abandon_reason|start_date|location|fixture_type|stage|played_seconds|first_added|second_added|half_seconds|full_seconds|first_added_at|second_added_at|clock_seconds|second_started_at|kickoff_at/i.test(message) &&
     /does not exist|schema cache|could not find/i.test(message)
   ) {
     return "The database is missing a match-desk column. Run the latest SQL migrations in the Supabase SQL editor."
@@ -175,7 +177,7 @@ export const board = withSupabase({ auth: "publishable" }, async (req, ctx) => {
         "home:teams!matches_home_team_id_fkey(id,name)",
         "away:teams!matches_away_team_id_fkey(id,name)",
       ],
-      ["extra_minutes", "paused_at", "home_xi", "away_xi", "abandon_reason", "stage", "played_seconds", "half_seconds", "full_seconds", "first_added", "second_added", "first_added_at", "second_added_at", "second_started_at"],
+      ["extra_minutes", "paused_at", "home_xi", "away_xi", "abandon_reason", "stage", "played_seconds", "half_seconds", "full_seconds", "first_added", "second_added", "first_added_at", "second_added_at", "second_started_at", "kickoff_at"],
     ),
   ])
   if (tournamentResult.error) return Response.json({ message: explain(tournamentResult.error) }, { status: 400 })

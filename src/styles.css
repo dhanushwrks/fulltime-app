@@ -929,7 +929,7 @@ button.abandon-btn:disabled { opacity: 0.55; }
   color: var(--yellow-ink);
 }
 .stack-label { display: grid; gap: 6px; margin-top: 12px; color: var(--muted); font-size: 13px; }
-.stack-label input {
+.stack-label input, .stack-label select {
   width: 100%;
   min-height: 48px;
   border-radius: 12px;

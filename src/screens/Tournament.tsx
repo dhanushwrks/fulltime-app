@@ -40,6 +40,7 @@ type MatchRow = {
   home_team_id: number
   away_team_id: number
   stage?: string | null
+  kickoff_at?: string | null
   home: { id?: number; name: string } | null
   away: { id?: number; name: string } | null
   score: { home: number; away: number }
@@ -161,6 +162,7 @@ function MatchesPanel({
   const [error, setError] = useState<string | null>(null)
   const [pendingKick, setPendingKick] = useState<number | null>(null)
   const [pendingCancel, setPendingCancel] = useState<number | null>(null)
+  const [creating, setCreating] = useState(false)
   const names = new Map(board.teams.flatMap((team) => team.players.map((player) => [player.id, player.name])))
   const half = board.tournament.half_minutes ?? 45
 
@@ -177,15 +179,19 @@ function MatchesPanel({
     }
   }
 
-  if (board.matches.length === 0) {
-    return <p className="empty inset">Regenerate fixtures from Teams once two teams are in.</p>
-  }
-
   return (
     <div className="panel">
       {banner ? <p className="error inset">{banner}</p> : null}
       {busy ? <Loader label="Saving" compact /> : null}
       {error ? <p className="error inset">{error}</p> : null}
+      {isAdmin && board.teams.length >= 2 ? (
+        <div className="inset">
+          <button className="go-btn" type="button" disabled={busy} onClick={() => setCreating(true)}>
+            Create match
+          </button>
+        </div>
+      ) : null}
+      {board.matches.length === 0 ? <p className="empty inset">No fixtures yet. Create a match, or generate them from Teams.</p> : null}
       {board.matches.map((match) => {
         const live = isLive(match.status)
         const finished = match.status === "finished"
@@ -307,6 +313,27 @@ function MatchesPanel({
           }}
         />
       ) : null}
+      {creating ? (
+        <CreateMatchDialog
+          teams={board.teams}
+          fixtureType={board.tournament.fixture_type}
+          busy={busy}
+          onCancel={() => {
+            if (!busy) setCreating(false)
+          }}
+          onCreate={(payload) => {
+            setBusy(true)
+            setError(null)
+            void adminCall({ action: "createMatch", tournamentId: board.tournament.id, ...payload })
+              .then(() => onChanged())
+              .then(() => setCreating(false))
+              .catch((reason: unknown) => {
+                setError(reason instanceof Error ? reason.message : "Could not create the match")
+              })
+              .finally(() => setBusy(false))
+          }}
+        />
+      ) : null}
       {pendingKick != null ? (
         <ConfirmDialog
           title="Kick off this match?"
@@ -332,19 +359,125 @@ function savedFixtureType(value: string | null | undefined) {
   return "round_robin"
 }
 
+function kickoffText(value: string | null | undefined) {
+  if (!value) return null
+  const stamp = new Date(value)
+  if (Number.isNaN(stamp.getTime())) return null
+  return stamp.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", hour12: true, timeZone: "Asia/Calcutta" })
+}
+
 function matchLabel(match: MatchRow, matches: MatchRow[], fixtureType: string | null | undefined) {
-  if (match.stage === "pool_a") return `Pool A · Round ${match.round}`
-  if (match.stage === "pool_b") return `Pool B · Round ${match.round}`
-  if (match.stage === "semi") return "Semi-final"
-  if (match.stage === "final") return "Final"
+  const time = kickoffText(match.kickoff_at)
+  if (match.stage === "pool_a") return time ? `Pool A · ${time}` : `Pool A · Round ${match.round}`
+  if (match.stage === "pool_b") return time ? `Pool B · ${time}` : `Pool B · Round ${match.round}`
+  if (match.stage === "semi") return time ? `Semi-final · ${time}` : "Semi-final"
+  if (match.stage === "final") return time ? `Final · ${time}` : "Final"
   if (match.stage === "knockout" || fixtureType === "knockout") {
     const count = matches.filter((item) => item.round === match.round && (item.stage === "knockout" || !item.stage)).length
-    if (count === 1) return "Final"
-    if (count === 2) return "Semi-final"
-    if (count === 4) return "Quarter-final"
-    return count > 1 ? `Round of ${count * 2}` : `Round ${match.round}`
+    const label = count === 1 ? "Final" : count === 2 ? "Semi-final" : count === 4 ? "Quarter-final" : count > 1 ? `Round of ${count * 2}` : `Round ${match.round}`
+    return time ? `${label} · ${time}` : label
   }
-  return `Round ${match.round}`
+  const label = `Round ${match.round}`
+  return time ? `${label} · ${time}` : label
+}
+
+function CreateMatchDialog({
+  teams,
+  fixtureType,
+  busy,
+  onCancel,
+  onCreate,
+}: {
+  teams: Team[]
+  fixtureType: string | null | undefined
+  busy: boolean
+  onCancel: () => void
+  onCreate: (payload: { homeTeamId: number; awayTeamId: number; stage: string | null; kickoffAt: string | null }) => void
+}) {
+  const [homeId, setHomeId] = useState("")
+  const [awayId, setAwayId] = useState("")
+  const [stage, setStage] = useState(fixtureType === "pools" ? "pool_a" : "")
+  const [kickoff, setKickoff] = useState("")
+  const [error, setError] = useState<string | null>(null)
+  const titleId = "create-match-title"
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape" && !busy) onCancel()
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [busy, onCancel])
+  return (
+    <div className="dialog-back" role="presentation" onClick={() => { if (!busy) onCancel() }}>
+      <form
+        className="dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        onClick={(event) => event.stopPropagation()}
+        onSubmit={(event) => {
+          event.preventDefault()
+          const homeTeamId = Number(homeId)
+          const awayTeamId = Number(awayId)
+          if (!Number.isInteger(homeTeamId) || !Number.isInteger(awayTeamId)) {
+            setError("Pick both teams")
+            return
+          }
+          if (homeTeamId === awayTeamId) {
+            setError("A match needs two different teams")
+            return
+          }
+          const kickoffAt = kickoff ? new Date(kickoff).toISOString() : null
+          if (kickoff && Number.isNaN(Date.parse(kickoffAt ?? ""))) {
+            setError("Check the kickoff time")
+            return
+          }
+          setError(null)
+          onCreate({ homeTeamId, awayTeamId, stage: stage || null, kickoffAt })
+        }}
+      >
+        <h2 id={titleId}>Create match</h2>
+        <label className="stack-label">
+          Home
+          <select value={homeId} onChange={(event) => setHomeId(event.target.value)}>
+            <option value="">Choose a team</option>
+            {teams.map((team) => (
+              <option key={team.id} value={team.id}>{team.name}</option>
+            ))}
+          </select>
+        </label>
+        <label className="stack-label">
+          Away
+          <select value={awayId} onChange={(event) => setAwayId(event.target.value)}>
+            <option value="">Choose a team</option>
+            {teams.map((team) => (
+              <option key={team.id} value={team.id}>{team.name}</option>
+            ))}
+          </select>
+        </label>
+        <label className="stack-label">
+          Round
+          <select value={stage} onChange={(event) => setStage(event.target.value)}>
+            <option value="">League match</option>
+            <option value="pool_a">Pool A</option>
+            <option value="pool_b">Pool B</option>
+            <option value="semi">Semi-final</option>
+            <option value="final">Final</option>
+            <option value="knockout">Knockout</option>
+          </select>
+        </label>
+        <label className="stack-label">
+          Kickoff
+          <input type="datetime-local" value={kickoff} onChange={(event) => setKickoff(event.target.value)} />
+        </label>
+        {error ? <p className="error" role="alert">{error}</p> : null}
+        <div className="dialog-actions">
+          <button type="button" className="secondary" disabled={busy} onClick={onCancel}>Cancel</button>
+          <button type="submit" className="go-btn" disabled={busy}>{busy ? "Saving" : "Create"}</button>
+        </div>
+      </form>
+    </div>
+  )
 }
 
 function StandingsCard({ title, rows, markTop }: { title: string; rows: ReturnType<typeof standings>; markTop?: boolean }) {

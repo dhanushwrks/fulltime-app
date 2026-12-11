@@ -25,6 +25,10 @@ type Action = {
   location?: string
   startDate?: string
   fixtureType?: string
+  homeTeamId?: number
+  awayTeamId?: number
+  stage?: string | null
+  kickoffAt?: string | null
 }
 
 type Db = {
@@ -48,7 +52,7 @@ function explain(message: string) {
     return "The referee desk needs a database update. Run the latest SQL migrations in the Supabase SQL editor."
   }
   if (
-    /player_count|sub_count|extra_minutes|paused_at|home_xi|away_xi|replacement_player_id|assist_player_id|start_date|location|fixture_type|stage|played_seconds|first_added|second_added|half_seconds|full_seconds|first_added_at|second_added_at|clock_seconds|second_started_at/i.test(message) &&
+    /player_count|sub_count|extra_minutes|paused_at|home_xi|away_xi|replacement_player_id|assist_player_id|start_date|location|fixture_type|stage|played_seconds|first_added|second_added|half_seconds|full_seconds|first_added_at|second_added_at|clock_seconds|second_started_at|kickoff_at/i.test(message) &&
     /does not exist|schema cache|could not find/i.test(message)
   ) {
     return "The database is missing a match-desk column. Run the latest SQL migrations in the Supabase SQL editor."
@@ -81,6 +85,20 @@ function rosterMessage(name: string, count: number, playerCount: number, subCoun
 
 function knownFixtureType(value: unknown) {
   return value === "knockout" || value === "pools" || value === "round_robin" ? value : null
+}
+
+function knownStage(value: unknown) {
+  if (value == null || value === "") return null
+  if (value === "pool_a" || value === "pool_b" || value === "semi" || value === "final" || value === "knockout") return value
+  return undefined
+}
+
+function knownInstant(value: unknown) {
+  if (value == null || value === "") return null
+  if (typeof value !== "string") return undefined
+  const stamp = Date.parse(value)
+  if (!Number.isFinite(stamp)) return undefined
+  return new Date(stamp).toISOString()
 }
 
 function knownDate(value: unknown) {
@@ -554,6 +572,55 @@ export const admin = withSupabase({ auth: "user" }, async (req, ctx) => {
       teams: grouped.size,
       players: inserts.length,
     })
+  }
+
+  if (body.action === "createMatch") {
+    const tournamentId = whole(body.tournamentId, 1, 1_000_000_000)
+    const homeTeamId = whole(body.homeTeamId, 1, 1_000_000_000)
+    const awayTeamId = whole(body.awayTeamId, 1, 1_000_000_000)
+    const stage = knownStage(body.stage)
+    const kickoff = knownInstant(body.kickoffAt)
+    if (tournamentId == null || homeTeamId == null || awayTeamId == null) return fail("Pick both teams")
+    if (homeTeamId === awayTeamId) return fail("A match needs two different teams")
+    if (stage === undefined) return fail("Choose a pool or a knockout round")
+    if (kickoff === undefined) return fail("Check the kickoff time")
+    const { data: teams, error: teamError } = await db
+      .from("teams")
+      .select("id")
+      .eq("tournament_id", tournamentId)
+      .in("id", [homeTeamId, awayTeamId])
+    if (teamError) return fail(teamError.message)
+    if ((teams ?? []).length !== 2) return fail("Those teams are not in this tournament")
+    const { data: latest, error: roundError } = await db
+      .from("matches")
+      .select("round")
+      .eq("tournament_id", tournamentId)
+      .order("round", { ascending: false })
+      .limit(1)
+      .maybeSingle()
+    if (roundError) return fail(roundError.message)
+    const round = Math.max(1, (latest?.round ?? 0) + 1)
+    const row: Record<string, unknown> = {
+      tournament_id: tournamentId,
+      round,
+      home_team_id: homeTeamId,
+      away_team_id: awayTeamId,
+      status: "scheduled",
+    }
+    if (stage) row.stage = stage
+    if (kickoff) row.kickoff_at = kickoff
+    let lastError = "Could not create the match"
+    for (;;) {
+      const { data, error } = await db.from("matches").insert(row).select("id").single()
+      if (!error) return Response.json({ match: data })
+      lastError = error.message as string
+      const missing = lastError.match(/Could not find the '([^']+)' column|column (?:[\w"]+\.)?"?([a-z_][a-z0-9_]*)"? does not exist/i)
+      const column = missing?.[1] ?? missing?.[2]
+      if (!column || !Object.prototype.hasOwnProperty.call(row, column) || column === "round" || column === "status") {
+        return fail(lastError)
+      }
+      delete row[column]
+    }
   }
 
   if (body.action === "cancelMatch") {
