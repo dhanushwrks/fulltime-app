@@ -1,5 +1,6 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from "react"
 import { Link, useNavigate, useParams } from "react-router-dom"
+import { VectorMark } from "../components/VectorMark"
 import { adminCall, loadBoard } from "../lib/api"
 import { useSession } from "../lib/session"
 
@@ -14,15 +15,24 @@ type Tournament = {
   name: string
   half_minutes: number
   rounds: number
-  player_count: number
-  sub_count: number
+  player_count?: number
+  sub_count?: number
+  extra_minutes?: number
 }
 type Player = { id: number; name: string; shirt_number: number | null }
 type Team = { id: number; name: string; players: Player[] }
 type Desk = {
   tournament: Tournament
   teams: Team[]
-  matches: Array<{ id: number; round: number; status: string; home: { name: string } | null; away: { name: string } | null }>
+  matches: Array<{
+    id: number
+    round: number
+    status: string
+    home_team_id?: number
+    away_team_id?: number
+    home: { id?: number; name: string } | null
+    away: { id?: number; name: string } | null
+  }>
 }
 
 export function AdminPage() {
@@ -84,6 +94,7 @@ function CreateTournament() {
         rounds,
         playerCount,
         subCount,
+        extraMinutes: 0,
       })
       navigate(`/admin/t/${body.tournament.id}`)
     } catch (reason) {
@@ -156,8 +167,8 @@ function DeskPage({ tournamentId }: { tournamentId: number }) {
     setDesk(body)
     setHalfMinutes(body.tournament.half_minutes)
     setRounds(body.tournament.rounds)
-    setPlayerCount(body.tournament.player_count)
-    setSubCount(body.tournament.sub_count)
+    setPlayerCount(body.tournament.player_count ?? 11)
+    setSubCount(body.tournament.sub_count ?? 7)
   }
 
   useEffect(() => {
@@ -211,7 +222,9 @@ function DeskPage({ tournamentId }: { tournamentId: number }) {
   if (error && !desk) return <p className="error">{error}</p>
   if (!desk) return <p className="muted">Opening the desk…</p>
 
-  const limit = desk.tournament.player_count + desk.tournament.sub_count
+  const starters = desk.tournament.player_count ?? 11
+  const subs = desk.tournament.sub_count ?? 7
+  const limit = starters + subs
 
   return (
     <section>
@@ -221,13 +234,21 @@ function DeskPage({ tournamentId }: { tournamentId: number }) {
       </p>
       <h1>{desk.tournament.name}</h1>
       <p className="muted">
-        Roster limit {limit} ({desk.tournament.player_count} starting + {desk.tournament.sub_count} subs). Extra time is set on the match.
+        Roster limit {limit} ({starters} starting + {subs} subs). Extra time is set on the match.
       </p>
       <form
         className="form"
         onSubmit={(event) => {
           event.preventDefault()
-          run({ action: "updateTournament", tournamentId, halfMinutes, rounds, playerCount, subCount })
+          run({
+            action: "updateTournament",
+            tournamentId,
+            halfMinutes,
+            rounds,
+            playerCount,
+            subCount,
+            extraMinutes: desk.tournament.extra_minutes ?? 0,
+          })
         }}
       >
         <div className="pair">
@@ -302,12 +323,18 @@ function DeskPage({ tournamentId }: { tournamentId: number }) {
       {desk.matches.length === 0 ? <p className="empty">Add at least two teams, then save the rounds.</p> : null}
       {desk.matches.map((match) => (
         <Link key={match.id} className="fixture" to={`/m/${match.id}`}>
-          <span>{match.home?.name}</span>
+          <span className="side">
+            <VectorMark kind="team" id={match.home?.id ?? match.home_team_id} name={match.home?.name ?? "Home"} size={28} />
+            <span className="name">{match.home?.name ?? "Home"}</span>
+          </span>
           <strong>
             R{match.round}
             <small>{match.status.replaceAll("_", " ")}</small>
           </strong>
-          <span>{match.away?.name}</span>
+          <span className="side away">
+            <VectorMark kind="team" id={match.away?.id ?? match.away_team_id} name={match.away?.name ?? "Away"} size={28} />
+            <span className="name">{match.away?.name ?? "Away"}</span>
+          </span>
         </Link>
       ))}
     </section>
@@ -332,7 +359,10 @@ function TeamCard({
   return (
     <article className="card">
       <header>
-        <strong>{team.name}</strong>
+        <span className="who">
+          <VectorMark kind="team" id={team.id} name={team.name} size={36} />
+          <strong>{team.name}</strong>
+        </span>
         <span>
           {team.players.length}/{limit}
         </span>
@@ -343,9 +373,12 @@ function TeamCard({
       <ul className="roster">
         {team.players.map((player) => (
           <li key={player.id}>
-            <span>
-              {player.shirt_number ? `${player.shirt_number} ` : ""}
-              {player.name}
+            <span className="who">
+              <VectorMark kind="player" id={player.id} name={player.name} size={26} />
+              <span>
+                {player.shirt_number ? `${player.shirt_number} ` : ""}
+                {player.name}
+              </span>
             </span>
             <button type="button" className="text" disabled={busy} onClick={() => onRun({ action: "deletePlayer", playerId: player.id })}>
               Remove

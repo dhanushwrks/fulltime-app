@@ -1,17 +1,21 @@
 import { useEffect, useState } from "react"
 import { Link, useParams } from "react-router-dom"
+import { VectorMark } from "../components/VectorMark"
 import { loadBoard } from "../lib/api"
 import { supabase } from "../lib/supabase"
 import { phaseLabel } from "../../shared/match"
 
+type Side = { id?: number; name: string } | null
+
 type Board = {
   tournament: { id: number; name: string; rounds: number }
+  teams: Array<{ id: number; name: string }>
   matches: Array<{
     id: number
     round: number
     status: string
-    home: { name: string } | null
-    away: { name: string } | null
+    home: Side
+    away: Side
     score: { home: number; away: number }
   }>
   scorers: Array<{ playerId: number; name: string; team: string; goals: number }>
@@ -89,13 +93,19 @@ export function TournamentPage() {
                 .filter((match) => match.round === round)
                 .map((match) => (
                   <Link key={match.id} className="fixture" to={`/m/${match.id}`}>
-                    <span>{match.home?.name ?? "Home"}</span>
+                    <span className="side">
+                      <VectorMark kind="team" id={match.home?.id} name={match.home?.name ?? "Home"} size={28} />
+                      <span className="name">{match.home?.name ?? "Home"}</span>
+                    </span>
                     <strong>
                       {match.status === "scheduled" ? "–" : match.score.home}
                       <small>{phaseLabel(match.status)}</small>
                       {match.status === "scheduled" ? "–" : match.score.away}
                     </strong>
-                    <span>{match.away?.name ?? "Away"}</span>
+                    <span className="side away">
+                      <VectorMark kind="team" id={match.away?.id} name={match.away?.name ?? "Away"} size={28} />
+                      <span className="name">{match.away?.name ?? "Away"}</span>
+                    </span>
                   </Link>
                 ))}
             </div>
@@ -110,7 +120,8 @@ export function TournamentPage() {
           <ol className="board">
             {board.scorers.map((row, index) => (
               <li key={row.playerId}>
-                <em>{index + 1}</em>
+                <em className="rank">{index + 1}</em>
+                <VectorMark kind="player" id={row.playerId} name={row.name} size={28} />
                 <span>
                   {row.name}
                   <small>{row.team}</small>
@@ -129,6 +140,7 @@ export function TournamentPage() {
           <ol className="board">
             {board.cards.map((row) => (
               <li key={row.playerId}>
+                <VectorMark kind="player" id={row.playerId} name={row.name} size={28} />
                 <span>
                   {row.name}
                   <small>{row.team}</small>
