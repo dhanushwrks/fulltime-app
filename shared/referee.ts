@@ -1,8 +1,10 @@
 import {
+  clockSeconds,
   eventMinute,
   nextPhase,
   phaseElapsedSeconds,
   PLAYING_PHASES,
+  recordedSeconds,
   refuseCard,
   refuseSub,
   squadSize,
@@ -208,6 +210,15 @@ async function recordEvent(body: Body, db: Db, fail: (message: string, status?: 
   )
   const minute = confirmedMinute(body.minute, clock)
   if (minute == null) return fail("The minute must be from 0 to 150")
+  const live = clockSeconds(
+    match.status,
+    match.phase_started_at ?? null,
+    tournament?.half_minutes ?? 45,
+    extra.minutes,
+    match.paused_at ?? null,
+    Date.now(),
+    bankedSeconds(match),
+  )
   const kind = storedCardKind(body.kind, playerId, events)
   const assistId = body.assistId == null ? null : whole(body.assistId, 1, 1_000_000_000)
   if (kind === "goal" && body.assistId != null && assistId == null) {
@@ -234,7 +245,7 @@ async function recordEvent(body: Body, db: Db, fail: (message: string, status?: 
     team_id: teamId,
     kind,
     minute,
-    clock_seconds: storedSeconds(body.seconds, minute),
+    clock_seconds: recordedSeconds(whole(body.seconds, 0, 20000), minute, live),
   }
   if (kind === "goal" && assistId != null) row.assist_player_id = assistId
   const saved = await insertEvent(db, row, "id,kind,minute")
@@ -286,6 +297,15 @@ async function substitute(body: Body, db: Db, fail: (message: string, status?: n
   )
   const minute = confirmedMinute(body.minute, clock)
   if (minute == null) return fail("The minute must be from 0 to 150")
+  const live = clockSeconds(
+    match.status,
+    match.phase_started_at ?? null,
+    tournament?.half_minutes ?? 45,
+    extra.minutes,
+    match.paused_at ?? null,
+    Date.now(),
+    bankedSeconds(match),
+  )
   const saved = await insertEvent(
     db,
     {
@@ -295,7 +315,7 @@ async function substitute(body: Body, db: Db, fail: (message: string, status?: n
       team_id: teamId,
       kind: "substitution",
       minute,
-      clock_seconds: storedSeconds(body.seconds, minute),
+      clock_seconds: recordedSeconds(whole(body.seconds, 0, 20000), minute, live),
     },
     "id,kind,minute,player_id,replacement_player_id",
   )
@@ -310,6 +330,8 @@ function missingColumn(message: string) {
   return pg?.[1] ?? null
 }
 
+const columnCache = new Map<string, string>()
+
 async function readOne(
   db: Db,
   table: string,
@@ -317,10 +339,21 @@ async function readOne(
   optional: string[],
   apply: (query: any) => PromiseLike<{ data: any; error: { message: string } | null }>,
 ) {
+  const key = `${table}:${required.join(",")}:${optional.join(",")}`
+  const remembered = columnCache.get(key)
+  if (remembered) {
+    const hit = await apply(db.from(table).select(remembered))
+    if (!hit.error) return { data: hit.data, error: null as string | null }
+    columnCache.delete(key)
+  }
   const left = [...optional]
   for (;;) {
-    const result = await apply(db.from(table).select([...required, ...left].join(",")))
-    if (!result.error) return { data: result.data, error: null as string | null }
+    const columns = [...required, ...left].join(",")
+    const result = await apply(db.from(table).select(columns))
+    if (!result.error) {
+      columnCache.set(key, columns)
+      return { data: result.data, error: null as string | null }
+    }
     const missing = missingColumn(result.error.message)
     const index = missing ? left.indexOf(missing) : -1
     if (index === -1) return { data: null, error: result.error.message }
@@ -370,12 +403,6 @@ async function addTime(body: Body, db: Db, fail: (message: string, status?: numb
   const updateError = await updateRow(db, "matches", matchId, { [column]: minutes, [atColumn]: at })
   if (updateError) return fail(updateError)
   return Response.json({ minutes })
-}
-
-function storedSeconds(value: unknown, minute: number) {
-  const seconds = whole(value, 0, 20000)
-  if (seconds == null || Math.floor(seconds / 60) !== minute) return minute * 60
-  return seconds
 }
 
 async function insertEvent(db: Db, row: Record<string, unknown>, select: string) {
@@ -468,27 +495,27 @@ async function loadDesk(
   if (matchResult.error) return { error: matchResult.error }
   const match = matchResult.data as RefMatch | null
   if (!match) return { error: "Unknown match" }
-  const tournamentResult = await readOne(
-    db,
-    "tournaments",
-    ["id", "half_minutes", "extra_minutes"],
-    ["player_count", "sub_count"],
-    (query) => query.eq("id", match.tournament_id).maybeSingle(),
-  )
+  const [tournamentResult, eventsResult, playerResult] = await Promise.all([
+    readOne(
+      db,
+      "tournaments",
+      ["id", "half_minutes", "extra_minutes"],
+      ["player_count", "sub_count"],
+      (query) => query.eq("id", match.tournament_id).maybeSingle(),
+    ),
+    readOne(
+      db,
+      "match_events",
+      ["id", "player_id", "team_id", "kind", "minute"],
+      ["replacement_player_id", "assist_player_id"],
+      (query) => query.eq("match_id", matchId).order("id"),
+    ),
+    db.from("players").select("id,team_id,name,shirt_number").in("team_id", [match.home_team_id, match.away_team_id]),
+  ])
   if (tournamentResult.error) return { error: tournamentResult.error }
-  const eventsResult = await readOne(
-    db,
-    "match_events",
-    ["id", "player_id", "team_id", "kind", "minute"],
-    ["replacement_player_id", "assist_player_id"],
-    (query) => query.eq("match_id", matchId).order("id"),
-  )
   if (eventsResult.error) return { error: eventsResult.error }
-  const { data: players, error: playerError } = await db
-    .from("players")
-    .select("id,team_id,name,shirt_number")
-    .in("team_id", [match.home_team_id, match.away_team_id])
-  if (playerError) return { error: playerError.message as string }
+  if (playerResult.error) return { error: playerResult.error.message as string }
+  const players = playerResult.data
   return {
     match,
     tournament: tournamentResult.data as RefTournament | null,

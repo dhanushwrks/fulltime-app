@@ -70,15 +70,28 @@ function explain(message: string) {
   return message
 }
 
+const columnCache = new Map<string, string>()
+
 async function selectFlexible(
   run: (columns: string) => PromiseLike<QueryResult>,
   required: string[],
   optional: string[],
 ) {
+  const key = `${required.join(",")}|${optional.join(",")}`
+  const remembered = columnCache.get(key)
+  if (remembered) {
+    const hit = await run(remembered)
+    if (!hit.error) return { data: hit.data, error: null as string | null }
+    columnCache.delete(key)
+  }
   const left = [...optional]
   for (;;) {
-    const result = await run([...required, ...left].join(","))
-    if (!result.error) return { data: result.data, error: null as string | null }
+    const columns = [...required, ...left].join(",")
+    const result = await run(columns)
+    if (!result.error) {
+      columnCache.set(key, columns)
+      return { data: result.data, error: null as string | null }
+    }
     const missing = missingColumn(result.error.message)
     const index = missing ? left.indexOf(missing) : -1
     if (index === -1) return { data: null, error: result.error.message }
@@ -91,8 +104,10 @@ export const board = withSupabase({ auth: "publishable" }, async (req, ctx) => {
     return Response.json({ message: "Method not allowed" }, { status: 405 })
   }
 
-  const tournamentId = new URL(req.url).searchParams.get("tournament")
-  if (!tournamentId) {
+  const url = new URL(req.url)
+  const tournamentId = url.searchParams.get("tournament")
+  const matchId = url.searchParams.get("match")
+  if (!tournamentId && !matchId) {
     const [tournamentResult, { data: matches, error: matchError }] = await Promise.all([
       selectFlexible(
         (columns) => ctx.supabase.from("tournaments").select(columns).order("created_at", { ascending: false }),
@@ -120,44 +135,52 @@ export const board = withSupabase({ auth: "publishable" }, async (req, ctx) => {
     return Response.json({ tournaments: summary })
   }
 
-  const id = Number(tournamentId)
+  let id = Number(tournamentId)
+  if (matchId) {
+    const wanted = Number(matchId)
+    if (!Number.isInteger(wanted)) return Response.json({ message: "Unknown match" }, { status: 404 })
+    const { data: located, error: locateError } = await ctx.supabase
+      .from("matches")
+      .select("tournament_id")
+      .eq("id", wanted)
+      .maybeSingle()
+    if (locateError) return Response.json({ message: explain(locateError.message) }, { status: 400 })
+    if (!located) return Response.json({ message: "Unknown match" }, { status: 404 })
+    id = located.tournament_id
+  }
   if (!Number.isInteger(id)) {
     return Response.json({ message: "Unknown tournament" }, { status: 404 })
   }
 
-  const tournamentResult = await selectFlexible(
-    (columns) => ctx.supabase.from("tournaments").select(columns).eq("id", id).maybeSingle(),
-    ["id", "name", "half_minutes", "extra_minutes", "rounds"],
-    ["player_count", "sub_count", "start_date", "location", "fixture_type"],
-  )
+  const [tournamentResult, teamResult, matchResult] = await Promise.all([
+    selectFlexible(
+      (columns) => ctx.supabase.from("tournaments").select(columns).eq("id", id).maybeSingle(),
+      ["id", "name", "half_minutes", "extra_minutes", "rounds"],
+      ["player_count", "sub_count", "start_date", "location", "fixture_type"],
+    ),
+    ctx.supabase.from("teams").select("id,name,players(id,team_id,name,shirt_number)").eq("tournament_id", id).order("id"),
+    selectFlexible(
+      (columns) => ctx.supabase.from("matches").select(columns).eq("tournament_id", id).order("round").order("id"),
+      [
+        "id",
+        "tournament_id",
+        "round",
+        "home_team_id",
+        "away_team_id",
+        "status",
+        "started_at",
+        "phase_started_at",
+        "home:teams!matches_home_team_id_fkey(id,name)",
+        "away:teams!matches_away_team_id_fkey(id,name)",
+      ],
+      ["extra_minutes", "paused_at", "home_xi", "away_xi", "abandon_reason", "stage", "played_seconds", "half_seconds", "full_seconds", "first_added", "second_added", "first_added_at", "second_added_at"],
+    ),
+  ])
   if (tournamentResult.error) return Response.json({ message: explain(tournamentResult.error) }, { status: 400 })
   const tournament = tournamentResult.data as Record<string, unknown> | null
   if (!tournament) return Response.json({ message: "Unknown tournament" }, { status: 404 })
-
-  const { data: teams, error: teamError } = await ctx.supabase
-    .from("teams")
-    .select("id,name,players(id,team_id,name,shirt_number)")
-    .eq("tournament_id", id)
-    .order("id")
-  if (teamError) return Response.json({ message: explain(teamError.message) }, { status: 400 })
-
-  const matchResult = await selectFlexible(
-    (columns) =>
-      ctx.supabase.from("matches").select(columns).eq("tournament_id", id).order("round").order("id"),
-    [
-      "id",
-      "tournament_id",
-      "round",
-      "home_team_id",
-      "away_team_id",
-      "status",
-      "started_at",
-      "phase_started_at",
-      "home:teams!matches_home_team_id_fkey(id,name)",
-      "away:teams!matches_away_team_id_fkey(id,name)",
-    ],
-    ["extra_minutes", "paused_at", "home_xi", "away_xi", "abandon_reason", "stage", "played_seconds", "half_seconds", "full_seconds", "first_added", "second_added", "first_added_at", "second_added_at"],
-  )
+  if (teamResult.error) return Response.json({ message: explain(teamResult.error.message) }, { status: 400 })
+  const teams = teamResult.data
   if (matchResult.error) return Response.json({ message: explain(matchResult.error) }, { status: 400 })
 
   const matchRows = (matchResult.data ?? []) as MatchRow[]

@@ -155,6 +155,14 @@ export function minuteOffset(status: string, halfMinutes: number, extraMinutes: 
   }
 }
 
+export function recordedSeconds(sent: number | null, minute: number, liveSeconds: number) {
+  const live = Math.max(0, Math.floor(liveSeconds))
+  const liveMinute = Math.min(150, Math.floor(live / 60))
+  if (minute !== liveMinute) return Math.min(20000, minute * 60)
+  if (sent != null && sent >= 0 && Math.floor(sent / 60) === minute && (sent > 0 || live === 0)) return Math.min(20000, sent)
+  return Math.min(20000, live)
+}
+
 export function eventMinute(
   status: string,
   phaseStartedAt: string | null,

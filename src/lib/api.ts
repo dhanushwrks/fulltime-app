@@ -18,8 +18,11 @@ async function readJson(response: Response, fallback: string): Promise<any> {
   return body ?? {}
 }
 
-export async function loadBoard(tournamentId?: number) {
-  const query = tournamentId ? `?tournament=${tournamentId}` : ""
+export async function loadBoard(tournamentId?: number, matchId?: number) {
+  const params = new URLSearchParams()
+  if (tournamentId) params.set("tournament", String(tournamentId))
+  if (matchId) params.set("match", String(matchId))
+  const query = params.size ? `?${params}` : ""
   const response = await fetch(`/api/board${query}`, {
     headers: { apikey: supabasePublishableKey },
   })
