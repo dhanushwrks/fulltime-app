@@ -1,6 +1,6 @@
 import { withSupabase } from "@supabase/server"
 import { parseRosterCsv, uniqueTeamNames } from "../shared/csv.js"
-import { roundRobin } from "../shared/fixtures.js"
+import { knockoutRound, roundRobin } from "../shared/fixtures.js"
 import { canEditExtra } from "../shared/match.js"
 import { refereeAction } from "../shared/referee.js"
 import { toNodeHandler } from "../server/vercel-node.js"
@@ -21,6 +21,9 @@ type Action = {
   kind?: string
   csv?: string
   reason?: string
+  location?: string
+  startDate?: string
+  fixtureType?: string
 }
 
 type Db = {
@@ -44,7 +47,7 @@ function explain(message: string) {
     return "The referee desk needs a database update. Run the latest SQL migrations in the Supabase SQL editor."
   }
   if (
-    /player_count|sub_count|extra_minutes|paused_at|home_xi|away_xi|replacement_player_id/i.test(message) &&
+    /player_count|sub_count|extra_minutes|paused_at|home_xi|away_xi|replacement_player_id|start_date|location|fixture_type/i.test(message) &&
     /does not exist|schema cache|could not find/i.test(message)
   ) {
     return "The database is missing a match-desk column. Run the latest SQL migrations in the Supabase SQL editor."
@@ -75,16 +78,39 @@ function rosterMessage(name: string, count: number, playerCount: number, subCoun
   return `${name} would have ${count} players. The roster limit is ${limit} (${playerCount} starting + ${subCount} subs).`
 }
 
+function knownFixtureType(value: unknown) {
+  return value === "knockout" || value === "round_robin" ? value : null
+}
+
+function knownDate(value: unknown) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null
+  const [year, month, day] = value.split("-").map(Number)
+  const stamp = new Date(year, month - 1, day)
+  if (stamp.getFullYear() !== year || stamp.getMonth() !== month - 1 || stamp.getDate() !== day) return null
+  return value
+}
+
+function powerOfTwo(count: number) {
+  return count >= 2 && count <= 32 && (count & (count - 1)) === 0
+}
+
 async function syncFixtures(
   supabase: Db,
   tournamentId: number,
 ): Promise<{ error?: string; locked?: boolean; fixtures?: Array<{ id: number }> }> {
-  const { data: tournament, error } = await supabase
+  const rich = await supabase
     .from("tournaments")
-    .select("id,rounds")
+    .select("id,rounds,fixture_type")
     .eq("id", tournamentId)
     .maybeSingle()
-  if (error) return { error: error.message }
+  let tournament = rich.data as { id: number; rounds: number; fixture_type?: string } | null
+  if (rich.error) {
+    const missing = /fixture_type/i.test(rich.error.message)
+    if (!missing) return { error: rich.error.message }
+    const plain = await supabase.from("tournaments").select("id,rounds").eq("id", tournamentId).maybeSingle()
+    if (plain.error) return { error: plain.error.message }
+    tournament = plain.data ? { ...plain.data, fixture_type: "round_robin" } : null
+  }
   if (!tournament) return { error: "Unknown tournament" }
 
   const { data: existing, error: existingError } = await supabase
@@ -111,10 +137,12 @@ async function syncFixtures(
     .eq("tournament_id", tournamentId)
     .order("id")
   if (teamError) return { error: teamError.message }
-  const slots = roundRobin(
-    (teams ?? []).map((team: { id: number }) => team.id),
-    tournament.rounds,
-  )
+  const teamIds = (teams ?? []).map((team: { id: number }) => team.id)
+  const fixtureType = tournament.fixture_type === "knockout" ? "knockout" : "round_robin"
+  if (fixtureType === "knockout" && !powerOfTwo(teamIds.length)) {
+    return { error: "Knockout needs 2, 4, 8, 16, or 32 teams" }
+  }
+  const slots = fixtureType === "knockout" ? knockoutRound(teamIds) : roundRobin(teamIds, tournament.rounds)
   if (!slots.length) return { fixtures: [] }
 
   const { data: inserted, error: insertError } = await supabase
@@ -184,20 +212,26 @@ export const admin = withSupabase({ auth: "user" }, async (req, ctx) => {
     const rounds = whole(body.rounds ?? 1, 1, 8)
     const playerCount = whole(body.playerCount ?? 11, 1, 11)
     const subCount = whole(body.subCount ?? 7, 0, 12)
-    if (!name || halfMinutes == null || rounds == null || playerCount == null || subCount == null) {
-      return fail("Check the tournament name, halves, rounds, and team size")
+    const location = cleanName(body.location, 80)
+    const startDate = knownDate(body.startDate)
+    const fixtureType = knownFixtureType(body.fixtureType ?? "round_robin")
+    if (!name || halfMinutes == null || rounds == null || playerCount == null || subCount == null || !location || !startDate || !fixtureType) {
+      return fail("Check the name, date, location, players, halves, and fixture type")
     }
     const { data, error } = await db
       .from("tournaments")
       .insert({
         name,
         half_minutes: halfMinutes,
-        rounds,
+        rounds: fixtureType === "knockout" ? 1 : rounds,
         player_count: playerCount,
         sub_count: subCount,
+        location,
+        start_date: startDate,
+        fixture_type: fixtureType,
         created_by: ctx.userClaims?.id,
       })
-      .select("id,name,half_minutes,rounds,player_count,sub_count")
+      .select("id,name,half_minutes,rounds,player_count,sub_count,location,start_date,fixture_type")
       .single()
     if (error) return fail(error.message)
     return Response.json({ tournament: data })
@@ -209,9 +243,15 @@ export const admin = withSupabase({ auth: "user" }, async (req, ctx) => {
     const rounds = whole(body.rounds, 1, 8)
     const playerCount = whole(body.playerCount, 1, 11)
     const subCount = whole(body.subCount, 0, 12)
+    const location = body.location === undefined ? undefined : cleanName(body.location, 80)
+    const startDate = body.startDate === undefined ? undefined : knownDate(body.startDate)
+    const fixtureType = body.fixtureType === undefined ? undefined : knownFixtureType(body.fixtureType)
     if (tournamentId == null || halfMinutes == null || rounds == null || playerCount == null || subCount == null) {
       return fail("Check the halves, rounds, and team size")
     }
+    if (body.location !== undefined && !location) return fail("Location is required")
+    if (body.startDate !== undefined && !startDate) return fail("Start date is required")
+    if (body.fixtureType !== undefined && !fixtureType) return fail("Choose round robin or knockout")
     const { data: roster, error: rosterError } = await db
       .from("teams")
       .select("id,name,players(id)")
@@ -232,15 +272,18 @@ export const admin = withSupabase({ auth: "user" }, async (req, ctx) => {
       .eq("tournament_id", tournamentId)
     if (existingError) return fail(existingError.message)
     const locked = (existing ?? []).some((match: { status: string }) => match.status !== "scheduled")
-    const { error } = await db
-      .from("tournaments")
-      .update({
-        half_minutes: halfMinutes,
-        player_count: playerCount,
-        sub_count: subCount,
-        ...(locked ? {} : { rounds }),
-      })
-      .eq("id", tournamentId)
+    const patch: Record<string, unknown> = {
+      half_minutes: halfMinutes,
+      player_count: playerCount,
+      sub_count: subCount,
+    }
+    if (location) patch.location = location
+    if (startDate) patch.start_date = startDate
+    if (!locked) {
+      patch.rounds = fixtureType === "knockout" ? 1 : rounds
+      if (fixtureType) patch.fixture_type = fixtureType
+    }
+    const { error } = await db.from("tournaments").update(patch).eq("id", tournamentId)
     if (error) return fail(error.message)
     if (locked) return Response.json({ ok: true, locked: true })
     return Response.json({ ok: true })

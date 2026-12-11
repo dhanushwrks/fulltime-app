@@ -1,6 +1,6 @@
 import { withSupabase } from "@supabase/server"
 import { leaderboards, matchScore } from "../shared/leaderboard.js"
-import { isLive } from "../shared/match.js"
+import { isLive, tournamentStatus } from "../shared/match.js"
 import { toNodeHandler } from "../server/vercel-node.js"
 
 type TeamRow = {
@@ -53,7 +53,7 @@ function missingColumn(message: string) {
 
 function explain(message: string) {
   if (
-    /player_count|sub_count|extra_minutes|paused_at|home_xi|away_xi|replacement_player_id|abandon_reason/i.test(message) &&
+    /player_count|sub_count|extra_minutes|paused_at|home_xi|away_xi|replacement_player_id|abandon_reason|start_date|location|fixture_type/i.test(message) &&
     /does not exist|schema cache|could not find/i.test(message)
   ) {
     return "The database is missing a match-desk column. Run the latest SQL migrations in the Supabase SQL editor."
@@ -84,25 +84,28 @@ export const board = withSupabase({ auth: "publishable" }, async (req, ctx) => {
 
   const tournamentId = new URL(req.url).searchParams.get("tournament")
   if (!tournamentId) {
-    const [{ data: tournaments, error }, { data: matches, error: matchError }] = await Promise.all([
-      ctx.supabase
-        .from("tournaments")
-        .select("id,name,half_minutes,extra_minutes,rounds,created_at")
-        .order("created_at", { ascending: false }),
+    const [tournamentResult, { data: matches, error: matchError }] = await Promise.all([
+      selectFlexible(
+        (columns) => ctx.supabase.from("tournaments").select(columns).order("created_at", { ascending: false }),
+        ["id", "name", "half_minutes", "extra_minutes", "rounds", "created_at"],
+        ["player_count", "sub_count", "start_date", "location", "fixture_type"],
+      ),
       ctx.supabase.from("matches").select("tournament_id,status"),
     ])
-    if (error || matchError) {
+    if (tournamentResult.error || matchError) {
       return Response.json(
-        { message: explain(error?.message || matchError?.message || "Could not load scores") },
+        { message: explain(tournamentResult.error || matchError?.message || "Could not load scores") },
         { status: 400 },
       )
     }
-    const summary = (tournaments ?? []).map((tournament) => {
+    const tournaments = (tournamentResult.data ?? []) as Array<Record<string, unknown> & { id: number }>
+    const summary = tournaments.map((tournament) => {
       const rows = (matches ?? []).filter((match) => match.tournament_id === tournament.id)
       return {
         ...tournament,
         fixtures: rows.length,
         live: rows.filter((match) => isLive(match.status)).length,
+        status: tournamentStatus(rows),
       }
     })
     return Response.json({ tournaments: summary })
@@ -116,7 +119,7 @@ export const board = withSupabase({ auth: "publishable" }, async (req, ctx) => {
   const tournamentResult = await selectFlexible(
     (columns) => ctx.supabase.from("tournaments").select(columns).eq("id", id).maybeSingle(),
     ["id", "name", "half_minutes", "extra_minutes", "rounds"],
-    ["player_count", "sub_count"],
+    ["player_count", "sub_count", "start_date", "location", "fixture_type"],
   )
   if (tournamentResult.error) return Response.json({ message: explain(tournamentResult.error) }, { status: 400 })
   const tournament = tournamentResult.data as Record<string, unknown> | null
