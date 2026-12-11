@@ -74,6 +74,9 @@ function CreateTournament() {
   const [rounds, setRounds] = useState(1)
   const [playerCount, setPlayerCount] = useState(11)
   const [subCount, setSubCount] = useState(7)
+  const [startDate, setStartDate] = useState("")
+  const [location, setLocation] = useState("")
+  const [fixtureType, setFixtureType] = useState<"round_robin" | "knockout">("round_robin")
   const [list, setList] = useState<Array<{ id: number; name: string }>>([])
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -94,12 +97,14 @@ function CreateTournament() {
         action: "createTournament",
         name,
         halfMinutes,
-        rounds,
+        rounds: fixtureType === "knockout" ? 1 : rounds,
         playerCount,
         subCount,
-        extraMinutes: 0,
+        startDate,
+        location,
+        fixtureType,
       })
-      navigate(`/admin/t/${body.tournament.id}`)
+      navigate(`/t/${body.tournament.id}/teams`)
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not create")
       setBusy(false)
@@ -114,6 +119,22 @@ function CreateTournament() {
           Tournament
           <input value={name} required maxLength={80} onChange={(event) => setName(event.target.value)} />
         </label>
+        <label>
+          Location
+          <input value={location} required maxLength={80} onChange={(event) => setLocation(event.target.value)} />
+        </label>
+        <label>
+          Start date
+          <input type="date" required value={startDate} onChange={(event) => setStartDate(event.target.value)} />
+        </label>
+        <div className="segment">
+          <button type="button" aria-pressed={fixtureType === "round_robin"} onClick={() => setFixtureType("round_robin")}>
+            Round robin
+          </button>
+          <button type="button" aria-pressed={fixtureType === "knockout"} onClick={() => setFixtureType("knockout")}>
+            Knockout
+          </button>
+        </div>
         <div className="pair">
           <label>
             Half (min)
@@ -121,7 +142,15 @@ function CreateTournament() {
           </label>
           <label>
             Rounds
-            <input type="number" min={1} max={8} step={1} value={rounds} onChange={(event) => setRounds(Number(event.target.value))} />
+            <input
+              type="number"
+              min={1}
+              max={8}
+              step={1}
+              value={fixtureType === "knockout" ? 1 : rounds}
+              disabled={fixtureType === "knockout"}
+              onChange={(event) => setRounds(Number(event.target.value))}
+            />
           </label>
         </div>
         <div className="pair">
@@ -135,7 +164,10 @@ function CreateTournament() {
           </label>
         </div>
         <p className="muted">
-          Rounds is how many times every team plays each other. Each team can list {roster} players ({playerCount} starting and {subCount} subs). Extra time is set on each match. 0 means none.
+          {fixtureType === "knockout"
+            ? "Knockout schedules the opening round. Use 2, 4, 8, 16, or 32 teams."
+            : "Rounds is how many times every team plays each other."}{" "}
+          Each team can list {roster} players ({playerCount} starting and {subCount} subs). Extra time is set on each match.
         </p>
         {error ? <p className="error">{error}</p> : null}
         <button className="whistle" type="submit" disabled={busy}>
@@ -145,7 +177,7 @@ function CreateTournament() {
       <h2>Open</h2>
       <div className="stack">
         {list.map((tournament) => (
-          <Link key={tournament.id} className="card link-card" to={`/admin/t/${tournament.id}`}>
+          <Link key={tournament.id} className="card link-card" to={`/t/${tournament.id}`}>
             <strong>{tournament.name}</strong>
           </Link>
         ))}

@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react"
-import { Link } from "react-router-dom"
+import { Link, useNavigate } from "react-router-dom"
+import { Console } from "../components/Console"
 import { Spinner } from "../components/Loader"
 import { supabase } from "../lib/supabase"
 import { useSession } from "../lib/session"
@@ -15,6 +16,7 @@ export function AccountPage() {
   const [message, setMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const navigate = useNavigate()
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault()
@@ -28,7 +30,7 @@ export function AccountPage() {
           password,
         })
         if (signUpError) throw signUpError
-        if (data.session) setMessage("You're in. Fixtures stay open either way.")
+        if (data.session) navigate("/")
         else setMessage("Account created. Confirm the email, then log in. You are a viewer, not an admin.")
       } else {
         const { error: signInError } = await supabase.auth.signInWithPassword({
@@ -36,6 +38,7 @@ export function AccountPage() {
           password,
         })
         if (signInError) throw signInError
+        navigate("/")
       }
       setPassword("")
     } catch (reason) {
@@ -45,10 +48,17 @@ export function AccountPage() {
     }
   }
 
-  if (!ready) return <p className="muted">Checking account…</p>
+  if (!ready) {
+    return (
+      <Console title="Account" section="account" subtitle="Sign in">
+        <p className="muted inset">Checking account…</p>
+      </Console>
+    )
+  }
 
   if (email) {
     return (
+      <Console title="Account" section="account" subtitle={isAdmin ? "Admin" : "Viewer"}>
       <section>
         <h1>{isAdmin ? "Admin" : "Viewer"}</h1>
         <p className="identity">{email}</p>
@@ -61,7 +71,7 @@ export function AccountPage() {
           Switch to {nextTheme}
         </button>
         <Link className="sheet-btn" to="/">
-          Scores
+          Tournaments
         </Link>
         {isAdmin ? (
           <Link className="sheet-btn" to="/admin">
@@ -76,10 +86,12 @@ export function AccountPage() {
           Log out
         </button>
       </section>
+      </Console>
     )
   }
 
   return (
+    <Console title="Account" section="account" subtitle={mode === "login" ? "Log in" : "Sign up"}>
     <section>
       <h1>{mode === "login" ? "Log in" : "Sign up"}</h1>
       <p className="muted">Viewers can sign up. New accounts are not admins. Scores stay public.</p>
@@ -121,5 +133,6 @@ export function AccountPage() {
         </button>
       </form>
     </section>
+    </Console>
   )
 }
