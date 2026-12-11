@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react"
-import { Link, useNavigate } from "react-router-dom"
+import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { Console } from "../components/Console"
 import { Spinner } from "../components/Loader"
 import { supabase } from "../lib/supabase"
@@ -13,7 +13,9 @@ export function AccountPage() {
   const [mode, setMode] = useState<"login" | "signup">("login")
   const [address, setAddress] = useState("")
   const [password, setPassword] = useState("")
+  const [params] = useSearchParams()
   const [message, setMessage] = useState<string | null>(null)
+  const linkError = params.get("auth_error")
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const navigate = useNavigate()
@@ -25,13 +27,16 @@ export function AccountPage() {
     setMessage(null)
     try {
       if (mode === "signup") {
+        const email = address.trim()
+        const emailRedirectTo = `${window.location.origin}/`
         const { data, error: signUpError } = await supabase.auth.signUp({
-          email: address.trim(),
+          email,
           password,
+          options: { emailRedirectTo },
         })
         if (signUpError) throw signUpError
         if (data.session) navigate("/")
-        else setMessage("Account created. Confirm the email, then log in. You are a viewer, not an admin.")
+        else setMessage("Account created. Open the confirmation link in the email. It brings you back here, signed in. You are a viewer, not an admin.")
       } else {
         const { error: signInError } = await supabase.auth.signInWithPassword({
           email: address.trim(),
@@ -125,6 +130,7 @@ export function AccountPage() {
             onChange={(event) => setPassword(event.target.value)}
           />
         </label>
+        {linkError ? <p className="error">{linkError}</p> : null}
         {error ? <p className="error">{error}</p> : null}
         {message ? <p className="ok">{message}</p> : null}
         <button className="whistle" type="submit" disabled={busy}>

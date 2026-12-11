@@ -501,7 +501,7 @@ a { color: inherit; }
 .status-pill.upcoming { background: var(--control); color: var(--muted); }
 .status-pill.inprogress { background: var(--live-bg); color: var(--live); }
 .status-pill.completed { background: var(--ok-bg); color: var(--ok); }
-.sheet-page { padding: 0 var(--gutter) 8px; }
+.sheet-page { padding: 0 var(--gutter) 8px; min-width: 0; max-width: 100%; }
 
 h1 { font-size: 32px; line-height: 1; letter-spacing: -0.04em; margin: 0 0 14px; }
 h2 { font-size: 13px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); margin: 22px 0 8px; }
@@ -599,7 +599,15 @@ button.secondary {
 .fixture .side.away .name { text-align: right; }
 .fixture strong { flex: none; min-width: 72px; text-align: center; font-size: 22px; letter-spacing: -0.04em; color: var(--ink); }
 .fixture strong small { display: block; font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
-.scoreboard { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0 4px; }
+.scoreboard {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  margin: 8px 0 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+.scoreboard > * { min-width: 0; max-width: 100%; overflow: hidden; }
 .scoreboard div, .scoreboard button.score-hit {
   background: var(--card);
   border: 1px solid var(--line);
@@ -608,6 +616,7 @@ button.secondary {
   box-shadow: var(--shadow);
   text-align: left;
   width: 100%;
+  min-width: 0;
 }
 .scoreboard button.score-hit:active { border-color: var(--lime); }
 .scoreboard strong { display: block; font-size: 56px; line-height: 0.9; letter-spacing: -0.06em; font-variant-numeric: tabular-nums; color: var(--ink); }
@@ -764,6 +773,8 @@ button.abandon-btn:disabled { opacity: 0.55; }
 
 .timeline {
   margin: 18px 0 8px;
+  max-width: 100%;
+  overflow: hidden;
   padding: 26px 10px 18px;
   border-radius: 22px;
   color: #f7faf8;
