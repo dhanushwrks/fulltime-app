@@ -9,3 +9,5 @@ dist
 playwright-report
 test-results
 supabase/.temp
+shared/*.js
+server/vercel-node.js
