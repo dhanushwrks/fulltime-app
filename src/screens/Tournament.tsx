@@ -12,7 +12,7 @@ import { goldenBoot, goalDifference, standings } from "../lib/table"
 import { useTheme } from "../lib/theme"
 import { supabase } from "../lib/supabase"
 import { parseRosterCsv, uniqueTeamNames } from "../../shared/csv"
-import { isLive, orderSquad } from "../../shared/match"
+import { isLive, orderSquad, tournamentStatus } from "../../shared/match"
 
 const CSV_TEMPLATE = `team,player,shirt
 North End,Asha Rao,9
@@ -51,6 +51,9 @@ type Board = {
     half_minutes?: number
     player_count?: number
     sub_count?: number
+    location?: string | null
+    start_date?: string | null
+    fixture_type?: string | null
   }
   teams: Team[]
   matches: MatchRow[]
@@ -105,8 +108,10 @@ export function TournamentPage() {
 
   if (!Number.isInteger(tournamentId)) return <p className="error pad">Unknown tournament</p>
   const title = board?.tournament.name ?? "Fulltime"
+  const phase = board ? tournamentStatus(board.matches) : null
+  const subtitle = phase === "inprogress" ? "In progress" : phase === "completed" ? "Completed" : phase === "upcoming" ? "Upcoming" : undefined
   return (
-    <Console title={title} tournamentId={tournamentId} section={section}>
+    <Console title={title} tournamentId={tournamentId} section={section} subtitle={subtitle}>
       {error && !board ? <p className="error inset">{error}</p> : null}
       {!board && !error ? <Loader label="Loading tournament" /> : null}
       {board && panel === "table" ? <TablePanel board={board} /> : null}
@@ -472,7 +477,10 @@ function TeamsPanel({ board, onSaved }: { board: Board; onSaved: () => Promise<u
           onClick={() =>
             setConfirm({
               title: "Generate fixtures?",
-              body: `This replaces every scheduled match with a round robin for ${board.teams.length} teams. It will not run once a match has started.`,
+              body:
+                board.tournament.fixture_type === "knockout"
+                  ? `This replaces scheduled matches with the opening knockout round for ${board.teams.length} teams. Use 2, 4, 8, 16, or 32 teams. It will not run once a match has started.`
+                  : `This replaces every scheduled match with a round robin for ${board.teams.length} teams. It will not run once a match has started.`,
               confirmLabel: "Generate fixtures",
               danger: false,
               payload: { action: "generateFixtures", tournamentId: board.tournament.id },
@@ -838,6 +846,9 @@ function SettingsPanel({ board, onSaved }: { board: Board; onSaved: (board: Boar
   const [rounds, setRounds] = useState(board.tournament.rounds ?? 1)
   const [playerCount, setPlayerCount] = useState(board.tournament.player_count ?? 11)
   const [subCount, setSubCount] = useState(board.tournament.sub_count ?? 7)
+  const [location, setLocation] = useState(board.tournament.location ?? "")
+  const [startDate, setStartDate] = useState(board.tournament.start_date ?? "")
+  const [fixtureType, setFixtureType] = useState(board.tournament.fixture_type === "knockout" ? "knockout" : "round_robin")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [note, setNote] = useState<string | null>(null)
@@ -848,7 +859,18 @@ function SettingsPanel({ board, onSaved }: { board: Board; onSaved: (board: Boar
     setRounds(board.tournament.rounds ?? 1)
     setPlayerCount(board.tournament.player_count ?? 11)
     setSubCount(board.tournament.sub_count ?? 7)
-  }, [board.tournament.half_minutes, board.tournament.rounds, board.tournament.player_count, board.tournament.sub_count])
+    setLocation(board.tournament.location ?? "")
+    setStartDate(board.tournament.start_date ?? "")
+    setFixtureType(board.tournament.fixture_type === "knockout" ? "knockout" : "round_robin")
+  }, [
+    board.tournament.half_minutes,
+    board.tournament.rounds,
+    board.tournament.player_count,
+    board.tournament.sub_count,
+    board.tournament.location,
+    board.tournament.start_date,
+    board.tournament.fixture_type,
+  ])
 
   async function refresh(message: string | null) {
     const next = (await loadBoard(board.tournament.id)) as Board
@@ -869,6 +891,9 @@ function SettingsPanel({ board, onSaved }: { board: Board; onSaved: (board: Boar
         rounds,
         playerCount,
         subCount,
+        location,
+        startDate,
+        fixtureType,
       })
       await refresh(result.locked ? "A match has already started, so the rounds were left as they are." : "Saved.")
     } catch (reason) {
@@ -880,6 +905,19 @@ function SettingsPanel({ board, onSaved }: { board: Board; onSaved: (board: Boar
 
   return (
     <div className="panel settings">
+      {isAdmin ? (
+        <div className="inset">
+          <Link className="go-btn" to="/">
+            Switch tournament
+          </Link>
+        </div>
+      ) : (
+        <div className="inset">
+          <Link className="go-btn" to="/">
+            All tournaments
+          </Link>
+        </div>
+      )}
       <section className="team-card">
         <h2>Appearance</h2>
         <button type="button" className="secondary" aria-pressed={theme === "light"} onClick={toggle}>
@@ -896,10 +934,26 @@ function SettingsPanel({ board, onSaved }: { board: Board; onSaved: (board: Boar
       {isAdmin ? (
         <>
           <form className="team-card form" onSubmit={save}>
-            <h2>Squad and rounds</h2>
+            <h2>Tournament</h2>
             <p className="muted">
-              Each team can list {roster} players ({playerCount} starting and {subCount} subs). Extra time is set on the match sheet. 0 means none. Fixtures update when you generate them on Teams.
+              Each team can list {roster} players ({playerCount} starting and {subCount} subs). Extra time is set on the match sheet. Fixtures update when you generate them on Teams.
             </p>
+            <label>
+              Location
+              <input value={location} required maxLength={80} onChange={(event) => setLocation(event.target.value)} />
+            </label>
+            <label>
+              Start date
+              <input type="date" required value={startDate} onChange={(event) => setStartDate(event.target.value)} />
+            </label>
+            <div className="segment squad-tabs" role="tablist" aria-label="Fixture type">
+              <button type="button" aria-pressed={fixtureType === "round_robin"} onClick={() => setFixtureType("round_robin")}>
+                Round robin
+              </button>
+              <button type="button" aria-pressed={fixtureType === "knockout"} onClick={() => setFixtureType("knockout")}>
+                Knockout
+              </button>
+            </div>
             <div className="pair">
               <label>
                 Half (min)
@@ -907,12 +961,20 @@ function SettingsPanel({ board, onSaved }: { board: Board; onSaved: (board: Boar
               </label>
               <label>
                 Rounds
-                <input type="number" min={1} max={8} step={1} value={rounds} onChange={(event) => setRounds(Number(event.target.value))} />
+                <input
+                  type="number"
+                  min={1}
+                  max={8}
+                  step={1}
+                  value={fixtureType === "knockout" ? 1 : rounds}
+                  disabled={fixtureType === "knockout"}
+                  onChange={(event) => setRounds(Number(event.target.value))}
+                />
               </label>
             </div>
             <div className="pair">
               <label>
-                Starters
+                Players
                 <input type="number" min={1} max={11} step={1} value={playerCount} onChange={(event) => setPlayerCount(Number(event.target.value))} />
               </label>
               <label>

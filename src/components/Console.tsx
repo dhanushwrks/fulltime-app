@@ -6,11 +6,13 @@ export function Console({
   title,
   tournamentId,
   section,
+  subtitle,
   children,
 }: {
   title: string
   tournamentId?: number
-  section?: "matches" | "table" | "teams"
+  section?: "matches" | "table" | "teams" | "tournaments" | "account"
+  subtitle?: string
   children: ReactNode
 }) {
   const { theme, toggle } = useTheme()
@@ -24,7 +26,14 @@ export function Console({
         </span>
         <div className="console-titles">
           <h1>{title}</h1>
-          <p>Match console</p>
+          {tournamentId ? (
+            <p>
+              <Link to="/">Tournaments</Link>
+              {subtitle ? <span>{subtitle}</span> : null}
+            </p>
+          ) : (
+            <p>{subtitle ?? "Tournaments"}</p>
+          )}
         </div>
         <div className="console-tools">
           <button
@@ -42,16 +51,42 @@ export function Console({
         </div>
       </header>
       {children}
-      {tournamentId ? <Dock tournamentId={tournamentId} section={section} /> : null}
+      {tournamentId ? (
+        <Dock tournamentId={tournamentId} section={section} />
+      ) : (
+        <HomeDock section={section === "account" ? "account" : "tournaments"} />
+      )}
     </div>
   )
 }
 
-function Dock({ tournamentId, section }: { tournamentId: number; section?: "matches" | "table" | "teams" }) {
+function HomeDock({ section }: { section: "tournaments" | "account" }) {
+  const items = [
+    { key: "tournaments" as const, to: "/", label: "Tournaments", icon: <MatchesIcon /> },
+    { key: "account" as const, to: "/account", label: "Account", icon: <AccountIcon /> },
+  ]
+  return (
+    <nav className="dock dock-two" aria-label="Fulltime">
+      {items.map((item) => (
+        <Link
+          key={item.key}
+          to={item.to}
+          className={section === item.key ? "active" : undefined}
+          aria-current={section === item.key ? "page" : undefined}
+        >
+          {item.icon}
+          <span>{item.label}</span>
+        </Link>
+      ))}
+    </nav>
+  )
+}
+
+function Dock({ tournamentId, section }: { tournamentId: number; section?: "matches" | "table" | "teams" | "tournaments" | "account" }) {
   const base = `/t/${tournamentId}`
   const items = [
-    { key: "matches" as const, to: base, label: "Matches & Ref", icon: <MatchesIcon /> },
-    { key: "table" as const, to: `${base}/table`, label: "Table & Stats", icon: <TableIcon /> },
+    { key: "matches" as const, to: base, label: "Fixtures", icon: <MatchesIcon /> },
+    { key: "table" as const, to: `${base}/table`, label: "Table", icon: <TableIcon /> },
     { key: "teams" as const, to: `${base}/teams`, label: "Teams", icon: <TeamsIcon /> },
   ]
   return (
@@ -114,6 +149,15 @@ function SunIcon() {
         strokeWidth="1.8"
         strokeLinecap="round"
       />
+    </svg>
+  )
+}
+
+function AccountIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="12" cy="8" r="3.2" fill="none" stroke="currentColor" strokeWidth="1.8" />
+      <path d="M5.5 19.2c1.2-2.6 3.4-3.8 6.5-3.8s5.3 1.2 6.5 3.8" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
     </svg>
   )
 }
