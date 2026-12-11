@@ -53,7 +53,7 @@ function missingColumn(message: string) {
 
 function explain(message: string) {
   if (
-    /player_count|sub_count|extra_minutes|paused_at|home_xi|away_xi|replacement_player_id|abandon_reason|start_date|location|fixture_type/i.test(message) &&
+    /player_count|sub_count|extra_minutes|paused_at|home_xi|away_xi|replacement_player_id|abandon_reason|start_date|location|fixture_type|stage/i.test(message) &&
     /does not exist|schema cache|could not find/i.test(message)
   ) {
     return "The database is missing a match-desk column. Run the latest SQL migrations in the Supabase SQL editor."
@@ -147,7 +147,7 @@ export const board = withSupabase({ auth: "publishable" }, async (req, ctx) => {
       "home:teams!matches_home_team_id_fkey(id,name)",
       "away:teams!matches_away_team_id_fkey(id,name)",
     ],
-    ["extra_minutes", "paused_at", "home_xi", "away_xi", "abandon_reason"],
+    ["extra_minutes", "paused_at", "home_xi", "away_xi", "abandon_reason", "stage"],
   )
   if (matchResult.error) return Response.json({ message: explain(matchResult.error) }, { status: 400 })
 

@@ -1,6 +1,6 @@
 import { withSupabase } from "@supabase/server"
 import { parseRosterCsv, uniqueTeamNames } from "../shared/csv.js"
-import { knockoutRound, roundRobin } from "../shared/fixtures.js"
+import { nextStage, openingFixtures } from "../shared/fixtures.js"
 import { canEditExtra } from "../shared/match.js"
 import { refereeAction } from "../shared/referee.js"
 import { toNodeHandler } from "../server/vercel-node.js"
@@ -47,7 +47,7 @@ function explain(message: string) {
     return "The referee desk needs a database update. Run the latest SQL migrations in the Supabase SQL editor."
   }
   if (
-    /player_count|sub_count|extra_minutes|paused_at|home_xi|away_xi|replacement_player_id|start_date|location|fixture_type/i.test(message) &&
+    /player_count|sub_count|extra_minutes|paused_at|home_xi|away_xi|replacement_player_id|start_date|location|fixture_type|stage/i.test(message) &&
     /does not exist|schema cache|could not find/i.test(message)
   ) {
     return "The database is missing a match-desk column. Run the latest SQL migrations in the Supabase SQL editor."
@@ -79,7 +79,7 @@ function rosterMessage(name: string, count: number, playerCount: number, subCoun
 }
 
 function knownFixtureType(value: unknown) {
-  return value === "knockout" || value === "round_robin" ? value : null
+  return value === "knockout" || value === "pools" || value === "round_robin" ? value : null
 }
 
 function knownDate(value: unknown) {
@@ -90,14 +90,50 @@ function knownDate(value: unknown) {
   return value
 }
 
-function powerOfTwo(count: number) {
-  return count >= 2 && count <= 32 && (count & (count - 1)) === 0
+type FixtureRow = {
+  id: number
+  status: string
+  round: number
+  stage?: string | null
+  home_team_id: number
+  away_team_id: number
+}
+
+async function insertSlots(
+  supabase: Db,
+  tournamentId: number,
+  slots: Array<{ round: number; home: number; away: number; stage: string | null }>,
+) {
+  if (!slots.length) return { fixtures: [] as Array<{ id: number }> }
+  const rows = slots.map((slot) => ({
+    tournament_id: tournamentId,
+    round: slot.round,
+    home_team_id: slot.home,
+    away_team_id: slot.away,
+    status: "scheduled",
+    ...(slot.stage ? { stage: slot.stage } : {}),
+  }))
+  const { data, error } = await supabase.from("matches").insert(rows).select("id")
+  if (error && /stage/i.test(error.message) && slots.every((slot) => !slot.stage || slot.stage === "knockout")) {
+    const plain = slots.map((slot) => ({
+      tournament_id: tournamentId,
+      round: slot.round,
+      home_team_id: slot.home,
+      away_team_id: slot.away,
+      status: "scheduled",
+    }))
+    const retry = await supabase.from("matches").insert(plain).select("id")
+    if (retry.error) return { error: retry.error.message }
+    return { fixtures: (retry.data ?? []) as Array<{ id: number }> }
+  }
+  if (error) return { error: error.message }
+  return { fixtures: (data ?? []) as Array<{ id: number }> }
 }
 
 async function syncFixtures(
   supabase: Db,
   tournamentId: number,
-): Promise<{ error?: string; locked?: boolean; fixtures?: Array<{ id: number }> }> {
+): Promise<{ error?: string; fixtures?: Array<{ id: number }> }> {
   const rich = await supabase
     .from("tournaments")
     .select("id,rounds,fixture_type")
@@ -112,53 +148,85 @@ async function syncFixtures(
     tournament = plain.data ? { ...plain.data, fixture_type: "round_robin" } : null
   }
   if (!tournament) return { error: "Unknown tournament" }
+  const fixtureType =
+    tournament.fixture_type === "knockout" || tournament.fixture_type === "pools" ? tournament.fixture_type : "round_robin"
 
-  const { data: existing, error: existingError } = await supabase
+  const staged = await supabase
     .from("matches")
-    .select("id,status")
-    .eq("tournament_id", tournamentId)
-  if (existingError) return { error: existingError.message }
-  if ((existing ?? []).some((match: { status: string }) => match.status !== "scheduled")) {
-    return { locked: true }
-  }
-
-  if ((existing ?? []).length) {
-    const { error: deleteError } = await supabase
-      .from("matches")
-      .delete()
-      .eq("tournament_id", tournamentId)
-      .eq("status", "scheduled")
-    if (deleteError) return { error: deleteError.message }
-  }
-
-  const { data: teams, error: teamError } = await supabase
-    .from("teams")
-    .select("id")
+    .select("id,status,round,stage,home_team_id,away_team_id")
     .eq("tournament_id", tournamentId)
     .order("id")
-  if (teamError) return { error: teamError.message }
-  const teamIds = (teams ?? []).map((team: { id: number }) => team.id)
-  const fixtureType = tournament.fixture_type === "knockout" ? "knockout" : "round_robin"
-  if (fixtureType === "knockout" && !powerOfTwo(teamIds.length)) {
-    return { error: "Knockout needs 2, 4, 8, 16, or 32 teams" }
+  let existing = staged.data as FixtureRow[] | null
+  if (staged.error) {
+    const missingStage = /stage/i.test(staged.error.message)
+    if (!missingStage) return { error: staged.error.message }
+    if (fixtureType === "pools") {
+      return { error: "Pool fixtures need a database update. Run the latest SQL migration in the Supabase SQL editor." }
+    }
+    const plain = await supabase
+      .from("matches")
+      .select("id,status,round,home_team_id,away_team_id")
+      .eq("tournament_id", tournamentId)
+      .order("id")
+    if (plain.error) return { error: plain.error.message }
+    existing = (plain.data ?? []) as FixtureRow[]
   }
-  const slots = fixtureType === "knockout" ? knockoutRound(teamIds) : roundRobin(teamIds, tournament.rounds)
-  if (!slots.length) return { fixtures: [] }
+  const matches = existing ?? []
 
-  const { data: inserted, error: insertError } = await supabase
-    .from("matches")
-    .insert(
-      slots.map((slot) => ({
-        tournament_id: tournamentId,
-        round: slot.round,
-        home_team_id: slot.home,
-        away_team_id: slot.away,
-        status: "scheduled",
-      })),
+  const opening =
+    matches.length === 0 ||
+    (matches.every((match) => match.status === "scheduled") &&
+      !matches.some((match) => match.stage === "semi" || match.stage === "final") &&
+      !(fixtureType === "knockout" && matches.some((match) => match.round > 1)))
+
+  if (opening) {
+    if (matches.length) {
+      const { error: deleteError } = await supabase.from("matches").delete().eq("tournament_id", tournamentId).eq("status", "scheduled")
+      if (deleteError) return { error: deleteError.message }
+    }
+    const { data: teams, error: teamError } = await supabase.from("teams").select("id").eq("tournament_id", tournamentId).order("id")
+    if (teamError) return { error: teamError.message }
+    const built = openingFixtures(
+      fixtureType,
+      (teams ?? []).map((team: { id: number }) => team.id),
+      tournament.rounds,
     )
-    .select("id")
-  if (insertError) return { error: insertError.message }
-  return { fixtures: inserted ?? [] }
+    if (built.error) return { error: built.error }
+    return insertSlots(supabase, tournamentId, built.slots)
+  }
+
+  if (fixtureType === "round_robin") {
+    return { error: "A match has already started, so the fixtures stay as they are" }
+  }
+
+  const ids = matches.map((match) => match.id)
+  const { data: goals, error: goalError } = ids.length
+    ? await supabase.from("match_events").select("match_id,team_id,kind").in("match_id", ids).eq("kind", "goal")
+    : { data: [], error: null }
+  if (goalError) return { error: goalError.message }
+  const planned = matches.map((match) => {
+    let homeGoals = 0
+    let awayGoals = 0
+    for (const goal of goals ?? []) {
+      if (goal.match_id !== match.id) continue
+      if (goal.team_id === match.home_team_id) homeGoals += 1
+      if (goal.team_id === match.away_team_id) awayGoals += 1
+    }
+    return {
+      id: match.id,
+      status: match.status,
+      round: match.round,
+      stage: match.stage ?? null,
+      home: match.home_team_id,
+      away: match.away_team_id,
+      homeGoals,
+      awayGoals,
+    }
+  })
+  const upcoming = nextStage(fixtureType, planned)
+  if (upcoming.done) return { error: "This tournament has already played through to the final" }
+  if (upcoming.error || !upcoming.slots) return { error: upcoming.error ?? "The next round is not ready" }
+  return insertSlots(supabase, tournamentId, upcoming.slots)
 }
 
 async function rosterRoom(db: Db, teamId: number, adding: number) {
@@ -251,7 +319,7 @@ export const admin = withSupabase({ auth: "user" }, async (req, ctx) => {
     }
     if (body.location !== undefined && !location) return fail("Location is required")
     if (body.startDate !== undefined && !startDate) return fail("Start date is required")
-    if (body.fixtureType !== undefined && !fixtureType) return fail("Choose round robin or knockout")
+    if (body.fixtureType !== undefined && !fixtureType) return fail("Choose round robin, pools, or knockout")
     const { data: roster, error: rosterError } = await db
       .from("teams")
       .select("id,name,players(id)")
@@ -300,7 +368,6 @@ export const admin = withSupabase({ auth: "user" }, async (req, ctx) => {
     if ((count ?? 0) < 2) return fail("Add at least two teams before generating fixtures")
     const fixtures = await syncFixtures(db, tournamentId)
     if (fixtures.error) return fail(fixtures.error)
-    if (fixtures.locked) return fail("A match has already started, so the fixtures stay as they are")
     return Response.json({ ok: true, fixtures: fixtures.fixtures ?? [] })
   }
 
