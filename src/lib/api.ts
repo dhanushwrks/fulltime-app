@@ -1,13 +1,29 @@
 import { supabase, supabasePublishableKey } from "./supabase"
 
+async function readJson(response: Response, fallback: string): Promise<any> {
+  const text = await response.text()
+  let body: any = null
+  if (text) {
+    try {
+      body = JSON.parse(text)
+    } catch {
+      throw new Error(text.trim() || fallback)
+    }
+  }
+  if (!response.ok) {
+    const message =
+      body && typeof body === "object" && typeof body.message === "string" ? body.message.trim() : ""
+    throw new Error(message || text.trim() || fallback)
+  }
+  return body ?? {}
+}
+
 export async function loadBoard(tournamentId?: number) {
   const query = tournamentId ? `?tournament=${tournamentId}` : ""
   const response = await fetch(`/api/board${query}`, {
     headers: { apikey: supabasePublishableKey },
   })
-  const body = await response.json()
-  if (!response.ok) throw new Error(body.message || "Could not load scores")
-  return body
+  return readJson(response, "Could not load scores")
 }
 
 export async function adminCall(payload: Record<string, unknown>) {
@@ -22,7 +38,5 @@ export async function adminCall(payload: Record<string, unknown>) {
     },
     body: JSON.stringify(payload),
   })
-  const body = await response.json()
-  if (!response.ok) throw new Error(body.message || "Could not save")
-  return body
+  return readJson(response, "Could not save")
 }
