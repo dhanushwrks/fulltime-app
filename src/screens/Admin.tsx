@@ -1,6 +1,7 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from "react"
 import { Link, useNavigate, useParams } from "react-router-dom"
 import { ConfirmDialog } from "../components/ConfirmDialog"
+import { Loader } from "../components/Loader"
 import { VectorMark } from "../components/VectorMark"
 import { parseRosterCsv, uniqueTeamNames } from "../../shared/csv"
 import { adminCall, loadBoard } from "../lib/api"
@@ -245,7 +246,7 @@ function DeskPage({ tournamentId }: { tournamentId: number }) {
   }
 
   if (error && !desk) return <p className="error">{error}</p>
-  if (!desk) return <p className="muted">Opening the desk…</p>
+  if (!desk) return <Loader label="Opening the desk" />
 
   const starters = desk.tournament.player_count ?? 11
   const subs = desk.tournament.sub_count ?? 7

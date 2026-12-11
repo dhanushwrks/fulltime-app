@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
 import { Link, Navigate } from "react-router-dom"
 import { Console } from "../components/Console"
+import { Loader } from "../components/Loader"
 import { loadBoard } from "../lib/api"
 import { useSession } from "../lib/session"
 import { supabase } from "../lib/supabase"
@@ -56,7 +57,7 @@ export function HomePage() {
 
   return (
     <Console title="Fulltime">
-      {loading ? <p className="muted inset">Loading fixtures…</p> : null}
+      {loading ? <Loader label="Loading fixtures" /> : null}
       {error ? <p className="error inset">{error}</p> : null}
       {!loading && !error && tournaments.length === 0 ? (
         <div className="inset">

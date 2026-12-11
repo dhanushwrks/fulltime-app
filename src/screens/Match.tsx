@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type PointerEvent } from "
 import { Link, useParams } from "react-router-dom"
 import { ConfirmDialog } from "../components/ConfirmDialog"
 import { Console } from "../components/Console"
+import { Loader } from "../components/Loader"
 import { TeamBadge } from "../components/TeamBadge"
 import { VectorMark } from "../components/VectorMark"
 import { adminCall, loadBoard } from "../lib/api"
@@ -160,7 +161,11 @@ export function MatchPage() {
   if (error && !detail) return <p className="error">{error}</p>
   if (!detail || !match) {
     if (detail && !match) return <p className="error">That fixture is not on the sheet.</p>
-    return <p className="muted">Loading match…</p>
+    return (
+      <Console title="Fulltime">
+        <Loader label="Loading match" />
+      </Console>
+    )
   }
 
   const events = detail.events.filter((event) => event.match_id === match.id)
@@ -201,6 +206,7 @@ export function MatchPage() {
           interactive={recording}
           score={match.score.away}
           name={match.away?.name ?? "Away"}
+          crestAfter
           onPress={() => setSheet({ teamId: match.away_team_id, step: "menu" })}
         />
       </div>
@@ -212,6 +218,7 @@ export function MatchPage() {
             .join(" · ")}
         </p>
       ) : null}
+      {busy ? <Loader label="Saving" compact /> : null}
       {error ? <p className="error" role="alert">{error}</p> : null}
 
       {linedUp ? (
@@ -741,25 +748,34 @@ function ScoreFace({
   interactive,
   score,
   name,
+  crestAfter = false,
   onPress,
 }: {
   interactive: boolean
   score: number
   name: string
+  crestAfter?: boolean
   onPress: () => void
 }) {
+  const crest = <TeamBadge name={name} size={36} />
+  const label = <span className="name">{name}</span>
   const body = (
     <>
       <strong>{score}</strong>
-      <span className="who">
-        <TeamBadge name={name} size={36} />
-        <span className="name">{name}</span>
+      <span className={crestAfter ? "who end" : "who"}>
+        {crestAfter ? label : crest}
+        {crestAfter ? crest : label}
       </span>
     </>
   )
-  if (!interactive) return <div>{body}</div>
+  if (!interactive) return <div className={crestAfter ? "away" : undefined}>{body}</div>
   return (
-    <button type="button" className="score-hit" onClick={onPress} aria-label={`Record an event for ${name}`}>
+    <button
+      type="button"
+      className={crestAfter ? "score-hit away" : "score-hit"}
+      onClick={onPress}
+      aria-label={`Record an event for ${name}`}
+    >
       {body}
     </button>
   )

@@ -1,6 +1,7 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from "react"
 import { Link, useNavigate, useParams } from "react-router-dom"
 import { ConfirmDialog } from "../components/ConfirmDialog"
+import { Loader } from "../components/Loader"
 import { Console } from "../components/Console"
 import { TeamBadge } from "../components/TeamBadge"
 import { adminCall, loadBoard } from "../lib/api"
@@ -107,7 +108,7 @@ export function TournamentPage() {
   return (
     <Console title={title} tournamentId={tournamentId} section={section}>
       {error && !board ? <p className="error inset">{error}</p> : null}
-      {!board && !error ? <p className="muted inset">Loading…</p> : null}
+      {!board && !error ? <Loader label="Loading tournament" /> : null}
       {board && panel === "table" ? <TablePanel board={board} /> : null}
       {board && panel === "teams" ? (
         <TeamsPanel
@@ -152,6 +153,7 @@ function MatchesPanel({ board, now, banner }: { board: Board; now: number; banne
   return (
     <div className="panel">
       {banner ? <p className="error inset">{banner}</p> : null}
+      {busy ? <Loader label="Saving" compact /> : null}
       {error ? <p className="error inset">{error}</p> : null}
       {board.matches.map((match, index) => {
         const live = isLive(match.status)
@@ -356,6 +358,7 @@ function TeamsPanel({ board, onSaved }: { board: Board; onSaved: () => Promise<u
 
   return (
     <div className="panel">
+      {busy ? <Loader label="Saving" compact /> : null}
       {error ? <p className="error inset">{error}</p> : null}
       {board.teams.length === 0 ? <p className="empty inset">No teams yet.</p> : null}
       {board.teams.map((team) => (
@@ -735,6 +738,7 @@ function SettingsPanel({ board, onSaved }: { board: Board; onSaved: (board: Boar
       ) : (
         <p className="empty inset">Match controls, team edits, and the desk stay with an admin. Scores on this page are public.</p>
       )}
+      {busy ? <Loader label="Saving" compact /> : null}
       {note ? <p className="ok inset">{note}</p> : null}
       {error ? <p className="error inset">{error}</p> : null}
       {pendingCsv ? (
