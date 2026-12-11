@@ -5,6 +5,7 @@ import { Console } from "../components/Console"
 import { Loader, Spinner } from "../components/Loader"
 import { TeamBadge } from "../components/TeamBadge"
 import { VectorMark } from "../components/VectorMark"
+import { liveClock } from "../lib/clock"
 import { adminCall, loadBoard } from "../lib/api"
 import { useSession } from "../lib/session"
 import { supabase } from "../lib/supabase"
@@ -89,7 +90,7 @@ export function MatchPage() {
   const match = detail?.matches.find((row) => row.id === matchId)
   const half = detail?.tournament.half_minutes ?? 45
   const extra = match?.extra_minutes ?? detail?.tournament.extra_minutes ?? 0
-  const minute = useClock(match?.status ?? "scheduled", match?.phase_started_at ?? null, half, extra, match?.paused_at ?? null)
+  const clock = useClock(match?.status ?? "scheduled", match?.phase_started_at ?? null, half, extra, match?.paused_at ?? null)
 
   useEffect(() => {
     let stop = false
@@ -201,7 +202,7 @@ export function MatchPage() {
       <p className={isLive(match.status) ? "phase live" : "phase"}>
         {paused ? `${phaseLabel(match.status)} · paused` : phaseLabel(match.status)}
       </p>
-      {isLive(match.status) ? <p className={paused ? "clock paused" : "clock"}>{paused ? `Paused ${minute}'` : `${minute}'`}</p> : null}
+      {isLive(match.status) ? <p className={paused ? "clock paused" : "clock"}>{paused ? `Paused ${clock.label}` : clock.label}</p> : null}
       <div className="scoreboard">
         <ScoreFace
           interactive={recording}
@@ -422,7 +423,7 @@ export function MatchPage() {
       {sheet ? (
         <TeamSheet
           sheet={sheet}
-          minuteNow={minute}
+          minuteNow={clock.minute}
           busy={busy}
           error={error}
           teamName={sheet.teamId === match.home_team_id ? (match.home?.name ?? "Home") : (match.away?.name ?? "Away")}
@@ -1192,7 +1193,9 @@ function useClock(
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(timer)
   }, [running])
-  return eventMinute(status, phaseStartedAt, half, extra, now, pausedAt)
+  const minute = eventMinute(status, phaseStartedAt, half, extra, now, pausedAt)
+  const label = liveClock(status, phaseStartedAt, half, extra, pausedAt, now) ?? `${String(minute).padStart(2, "0")}:00`
+  return { minute, label }
 }
 
 function namedIds(value: number[] | null | undefined) {
