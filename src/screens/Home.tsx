@@ -116,12 +116,11 @@ export function HomePage() {
 
   return (
     <Console title="Fulltime" section="tournaments" subtitle="Tournaments">
+      <div className="home-stack">
       {isAdmin ? (
-        <div className="inset">
-          <button className="go-btn" type="button" onClick={() => setCreating(true)}>
-            New tournament
-          </button>
-        </div>
+        <button className="go-btn" type="button" onClick={() => setCreating(true)}>
+          New tournament
+        </button>
       ) : null}
       <label className="tournament-search">
         <span className="sr-only">Search tournaments</span>
@@ -144,12 +143,12 @@ export function HomePage() {
         ))}
       </div>
       {loading ? <Loader label="Loading tournaments" /> : null}
-      {error ? <p className="error inset">{error}</p> : null}
+      {error ? <p className="error">{error}</p> : null}
       {!loading && !error && tournaments.length === 0 ? (
-        <p className="empty inset">No tournaments yet. {isAdmin ? "Create the first one." : "An admin can add one."}</p>
+        <p className="empty">No tournaments yet. {isAdmin ? "Create the first one." : "An admin can add one."}</p>
       ) : null}
       {!loading && !error && tournaments.length > 0 && visible.length === 0 ? (
-        <p className="empty inset">Nothing matches that search.</p>
+        <p className="empty">Nothing matches that search.</p>
       ) : null}
       <div className="home-list">
         {visible.map((tournament) => {
@@ -177,6 +176,7 @@ export function HomePage() {
             </Link>
           )
         })}
+      </div>
       </div>
       {creating ? <CreateTournament onClose={() => setCreating(false)} /> : null}
     </Console>
