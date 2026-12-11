@@ -1,5 +1,6 @@
 import type { ReactNode } from "react"
 import { Link } from "react-router-dom"
+import { useTheme } from "../lib/theme"
 
 export function Console({
   title,
@@ -12,6 +13,8 @@ export function Console({
   section?: "matches" | "table" | "teams"
   children: ReactNode
 }) {
+  const { theme, toggle } = useTheme()
+  const nextTheme = theme === "light" ? "dark" : "light"
   const page = tournamentId ? `${window.location.origin}/t/${tournamentId}` : window.location.origin
   const whatsapp = `https://wa.me/?text=${encodeURIComponent(`${title} ${page}`)}`
   const settings = tournamentId ? `/t/${tournamentId}/settings` : "/account"
@@ -23,15 +26,25 @@ export function Console({
         </span>
         <div className="console-titles">
           <h1>{title}</h1>
-          <p>Referee & match console</p>
+          <p>
+            Referee & match console
+            {" · "}
+            <Link to={settings}>Settings</Link>
+          </p>
         </div>
         <div className="console-tools">
           <a className="tool wa" href={whatsapp} target="_blank" rel="noopener noreferrer" aria-label="Share on WhatsApp">
             <WhatsAppIcon />
           </a>
-          <Link className="tool gear" to={settings} aria-label="Settings">
-            <GearIcon />
-          </Link>
+          <button
+            type="button"
+            className="tool theme"
+            aria-label={`Switch to ${nextTheme} theme`}
+            aria-pressed={theme === "dark"}
+            onClick={toggle}
+          >
+            {theme === "light" ? <MoonIcon /> : <SunIcon />}
+          </button>
         </div>
       </header>
       {children}
@@ -84,12 +97,23 @@ function WhatsAppIcon() {
   )
 }
 
-function GearIcon() {
+function MoonIcon() {
   return (
     <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-      <circle cx="12" cy="12" r="3" fill="none" stroke="#fff" strokeWidth="1.8" />
       <path
-        d="M12 3.4v2.2M12 18.4v2.2M3.4 12h2.2M18.4 12h2.2M6.1 6.1l1.6 1.6M16.3 16.3l1.6 1.6M17.9 6.1l-1.6 1.6M7.7 16.3l-1.6 1.6"
+        fill="#fff"
+        d="M14.5 3.2a8.2 8.2 0 1 0 6.3 13.2A7 7 0 0 1 14.5 3.2z"
+      />
+    </svg>
+  )
+}
+
+function SunIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+      <circle cx="12" cy="12" r="3.4" fill="none" stroke="#fff" strokeWidth="1.8" />
+      <path
+        d="M12 3.2v2.2M12 18.6v2.2M3.2 12h2.2M18.6 12h2.2M5.8 5.8l1.6 1.6M16.6 16.6l1.6 1.6M18.2 5.8l-1.6 1.6M7.4 16.6l-1.6 1.6"
         fill="none"
         stroke="#fff"
         strokeWidth="1.8"
