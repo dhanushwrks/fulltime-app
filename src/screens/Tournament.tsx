@@ -13,7 +13,7 @@ import { useTheme } from "../lib/theme"
 import { supabase } from "../lib/supabase"
 import { parseRosterCsv, uniqueTeamNames } from "../../shared/csv"
 import { fixturePrompt } from "../../shared/fixtures"
-import { isLive, orderSquad, tournamentStatus } from "../../shared/match"
+import { formatClock, isLive, orderSquad, tournamentStatus } from "../../shared/match"
 
 const CSV_TEMPLATE = `team,player,shirt
 North End,Asha Rao,9
@@ -29,8 +29,12 @@ type MatchRow = {
   status: string
   extra_minutes?: number
   played_seconds?: number | null
+  half_seconds?: number | null
+  full_seconds?: number | null
   first_added?: number | null
   second_added?: number | null
+  first_added_at?: number | null
+  second_added_at?: number | null
   phase_started_at?: string | null
   paused_at?: string | null
   home_team_id: number
@@ -47,6 +51,7 @@ type EventRow = {
   team_id: number
   kind: string
   minute: number | null
+  clock_seconds?: number | null
   assist_player_id?: number | null
 }
 type Board = {
@@ -199,6 +204,13 @@ function MatchesPanel({
           .sort((a, b) => (a.minute ?? 0) - (b.minute ?? 0) || a.id - b.id)
         const home = match.home?.name ?? "Home"
         const away = match.away?.name ?? "Away"
+        const halfStamp = typeof match.half_seconds === "number" ? match.half_seconds : null
+        const fullStamp =
+          typeof match.full_seconds === "number"
+            ? match.full_seconds
+            : finished && (match.played_seconds ?? 0) > 0
+              ? (match.played_seconds ?? null)
+              : null
         return (
           <article key={match.id} className={live ? "match-card is-live" : "match-card"}>
             <div className="match-top">
@@ -228,10 +240,17 @@ function MatchesPanel({
                     <BallIcon />
                     {names.get(goal.player_id) ?? "Player"}
                     {goal.assist_player_id ? `, assist ${names.get(goal.assist_player_id) ?? "Player"}` : ""}
-                    {goal.minute == null ? "" : ` ${goal.minute}'`}
+                    {goal.clock_seconds == null && goal.minute == null ? "" : ` ${formatClock(goal.clock_seconds ?? (goal.minute ?? 0) * 60)}`}
                   </span>
                 ))}
               </div>
+            ) : null}
+            {halfStamp != null || fullStamp != null ? (
+              <p className="result-time">
+                {halfStamp != null ? `Half time ${formatClock(halfStamp)}` : ""}
+                {halfStamp != null && fullStamp != null ? " · " : ""}
+                {fullStamp != null ? `Full time ${formatClock(fullStamp)}` : ""}
+              </p>
             ) : null}
             {upcoming && isAdmin ? (
               <>

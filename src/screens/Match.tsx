@@ -9,10 +9,10 @@ import { adminCall, loadBoard } from "../lib/api"
 import { useSession } from "../lib/session"
 import { supabase } from "../lib/supabase"
 import {
-  addedPrompt,
   clockSeconds,
   formatClock,
   isLive,
+  matchMilestone,
   isOver,
   openPlay,
   orderSquad,
@@ -31,8 +31,12 @@ type MatchRow = {
   status: string
   extra_minutes?: number
   played_seconds?: number | null
+  half_seconds?: number | null
+  full_seconds?: number | null
   first_added?: number | null
   second_added?: number | null
+  first_added_at?: number | null
+  second_added_at?: number | null
   phase_started_at?: string | null
   paused_at?: string | null
   home_xi?: number[] | null
@@ -51,6 +55,7 @@ type EventRow = {
   team_id: number
   kind: string
   minute: number | null
+  clock_seconds?: number | null
   replacement_player_id?: number | null
   assist_player_id?: number | null
 }
@@ -83,6 +88,7 @@ export function MatchPage() {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [addedDraft, setAddedDraft] = useState("")
+  const [hiddenMilestone, setHiddenMilestone] = useState<string | null>(null)
   const [abandonReason, setAbandonReason] = useState("")
   const [abandonOpen, setAbandonOpen] = useState(false)
   const [whistleOpen, setWhistleOpen] = useState(false)
@@ -127,7 +133,8 @@ export function MatchPage() {
 
   useEffect(() => {
     setAddedDraft("")
-  }, [match?.id, match?.status])
+    setHiddenMilestone(null)
+  }, [match?.id, match?.status, match?.first_added, match?.second_added])
 
   useEffect(() => {
     setSheet(null)
@@ -193,9 +200,10 @@ export function MatchPage() {
   const stopping = substitutionsOpen(match.status, match.paused_at)
   const recording = isAdmin && !over && match.status !== "scheduled"
   const linedUp = match.status === "scheduled"
-  const promptKind = addedPrompt(match.status, clock.seconds, half, played, match.first_added, match.second_added)
-  const askAdded =
-    isAdmin && promptKind != null && (promptKind === "first" ? "first_added" in match : "second_added" in match)
+  const milestone = matchMilestone(match.status, clock.seconds, half, played, match.first_added, match.second_added)
+  const milestoneReady =
+    milestone != null && (milestone.startsWith("half") ? "first_added" in match : "second_added" in match)
+  const showMilestone = isAdmin && milestoneReady && hiddenMilestone !== milestone
   const stoppage =
     match.status === "first_half" || match.status === "halftime"
       ? (match.first_added ?? 0)
@@ -203,7 +211,10 @@ export function MatchPage() {
         ? (match.second_added ?? 0)
         : 0
   const showClock = isLive(match.status) || (match.status === "finished" && clock.seconds > 0)
+  const halfStamp = typeof match.half_seconds === "number" ? match.half_seconds : match.status === "halftime" ? (match.played_seconds ?? null) : null
+  const fullStamp = typeof match.full_seconds === "number" ? match.full_seconds : match.status === "finished" && (match.played_seconds ?? 0) > 0 ? (match.played_seconds ?? null) : null
   const whistle = whistleCopy(match.status, clock.label)
+  const timeline = match.status === "scheduled" ? [] : matchTimeline(match, notes, half)
 
   return (
     <Console title={detail.tournament.name} tournamentId={detail.tournament.id} section="matches">
@@ -219,6 +230,13 @@ export function MatchPage() {
         <p className={paused ? "clock paused" : "clock"}>
           {paused ? `Paused ${clock.label}` : clock.label}
           {stoppage > 0 ? <span className="stoppage">+{stoppage}</span> : null}
+        </p>
+      ) : null}
+      {halfStamp != null || fullStamp != null ? (
+        <p className="stamps">
+          {halfStamp != null ? `Half time ${formatClock(halfStamp)}` : ""}
+          {halfStamp != null && fullStamp != null ? " · " : ""}
+          {fullStamp != null ? `Full time ${formatClock(fullStamp)}` : ""}
         </p>
       ) : null}
       <div className="scoreboard">
@@ -265,32 +283,6 @@ export function MatchPage() {
         />
       ) : null}
 
-      {askAdded ? (
-        <form className="form added-card" onSubmit={saveAdded}>
-          <p className="kicker">Added time</p>
-          <p className="muted">
-            {promptKind === "first"
-              ? "The clock keeps running through these minutes. Call half time when the half is over."
-              : "The clock keeps running through these minutes. Call full time when the match is over."}
-          </p>
-          <label>
-            Minutes of extra time
-            <input
-              type="number"
-              min={0}
-              max={30}
-              step={1}
-              inputMode="numeric"
-              value={addedDraft}
-              onChange={(event) => setAddedDraft(event.target.value)}
-            />
-          </label>
-          <button className="secondary" type="submit" disabled={busy}>
-            Continue
-          </button>
-        </form>
-      ) : null}
-
       {isAdmin && !over ? (
         <div className="whistle-block">
           <p className="kicker">Referee's whistle</p>
@@ -333,29 +325,14 @@ export function MatchPage() {
         </button>
       ) : null}
 
-      {over ? (
+      {match.status !== "scheduled" ? (
         <MatchTimeline
-          events={notes}
+          rows={timeline}
           homeTeamId={match.home_team_id}
           names={names}
           abandoned={match.status === "abandoned"}
           reason={match.abandon_reason ?? null}
         />
-      ) : match.status !== "scheduled" ? (
-        <>
-          <h2>Notes</h2>
-          {notes.length === 0 ? <p className="empty">No goals, cards, or substitutions yet.</p> : null}
-          <ul className="notes">
-            {notes.map((event) => (
-              <li key={event.id}>
-                <b className={event.kind}>{eventLabel(event.kind)}</b>
-                <VectorMark kind="player" id={event.player_id} name={names.get(event.player_id) ?? "Player"} size={28} />
-                <span className={event.kind === "substitution" || event.assist_player_id ? "label wrap" : "label"}>{eventText(event, names)}</span>
-                <em>{event.minute == null ? "" : `${event.minute}'`}</em>
-              </li>
-            ))}
-          </ul>
-        </>
       ) : null}
 
       {!linedUp ? (
@@ -391,6 +368,22 @@ export function MatchPage() {
               else setCancelOpen(false)
             })
           }}
+        />
+      ) : null}
+      {showMilestone && milestone ? (
+        <MilestoneDialog
+          kind={milestone}
+          label={clock.label}
+          busy={busy}
+          draft={addedDraft}
+          onDraft={setAddedDraft}
+          onClose={() => {
+            if (!busy) setHiddenMilestone(milestone)
+          }}
+          onCall={() => {
+            void run({ action: "whistle", matchId: match.id })
+          }}
+          onAdd={saveAdded}
         />
       ) : null}
       {whistleOpen ? (
@@ -455,6 +448,7 @@ export function MatchPage() {
               teamId: player.team_id,
               kind,
               minute: at,
+              seconds: at === clock.minute ? clock.seconds : at * 60,
               ...(kind === "goal" && assistId != null ? { assistId } : {}),
             })
           }
@@ -466,6 +460,7 @@ export function MatchPage() {
               replacementId: onId,
               teamId: sheet.teamId,
               minute: at,
+              seconds: at === clock.minute ? clock.seconds : at * 60,
             })
           }
         />
@@ -1246,14 +1241,130 @@ function namedIds(value: number[] | null | undefined) {
   return ids.length ? ids : null
 }
 
+function MilestoneDialog({
+  kind,
+  label,
+  busy,
+  draft,
+  onDraft,
+  onCall,
+  onAdd,
+  onClose,
+}: {
+  kind: "half-choice" | "half-call" | "full-choice" | "full-call"
+  label: string
+  busy: boolean
+  draft: string
+  onDraft: (value: string) => void
+  onCall: () => void
+  onAdd: (event: FormEvent) => void
+  onClose: () => void
+}) {
+  const half = kind.startsWith("half")
+  const callOnly = kind === "half-call" || kind === "full-call"
+  const titleId = "milestone-title"
+  return (
+    <div className="dialog-back" role="presentation" onClick={() => { if (!busy) onClose() }}>
+      <div className="dialog" role="dialog" aria-modal="true" aria-labelledby={titleId} onClick={(event) => event.stopPropagation()}>
+        <h2 id={titleId}>{half ? "Half time" : "Full time"}</h2>
+        <p className="clock">{label}</p>
+        <p>
+          {callOnly
+            ? half
+              ? "Extra time is played. Call half time and the clock stops."
+              : "Extra time is played. Call full time and the clock stops."
+            : half
+              ? "Call half time, or add extra time. The clock keeps running either way until you call it."
+              : "Call full time, or add extra time. The clock keeps running either way until you call it."}
+        </p>
+        <button className="go-btn" type="button" disabled={busy} onClick={onCall}>
+          {busy ? "Working" : half ? "Call half time" : "Call full time"}
+        </button>
+        {callOnly ? null : (
+          <form className="form" onSubmit={onAdd}>
+            <label>
+              Extra time (min)
+              <input
+                type="number"
+                min={0}
+                max={30}
+                step={1}
+                inputMode="numeric"
+                value={draft}
+                onChange={(event) => onDraft(event.target.value)}
+              />
+            </label>
+            <button className="secondary" type="submit" disabled={busy}>
+              Done
+            </button>
+          </form>
+        )}
+        <button type="button" className="ghost wide" disabled={busy} onClick={onClose}>
+          Close
+        </button>
+      </div>
+    </div>
+  )
+}
+
+type TimelineRow =
+  | { key: string; seconds: number; rank: number; kind: "mark"; label: string }
+  | { key: string; seconds: number; rank: number; kind: "event"; event: EventRow }
+
+function matchTimeline(match: MatchRow, events: EventRow[], halfMinutes: number): TimelineRow[] {
+  const rows: TimelineRow[] = [{ key: "kickoff", seconds: 0, rank: 0, kind: "mark", label: "Kick off" }]
+  const halfLength = Math.max(0, halfMinutes) * 60
+  const halfAt =
+    typeof match.half_seconds === "number" ? match.half_seconds : match.status === "halftime" ? (match.played_seconds ?? null) : null
+  const fullAt =
+    typeof match.full_seconds === "number"
+      ? match.full_seconds
+      : match.status === "finished" && (match.played_seconds ?? 0) > 0
+        ? (match.played_seconds ?? null)
+        : null
+  if ((match.first_added ?? 0) > 0) {
+    rows.push({
+      key: "extra-first",
+      seconds: typeof match.first_added_at === "number" ? match.first_added_at : halfLength,
+      rank: 2,
+      kind: "mark",
+      label: `Extra time +${match.first_added}`,
+    })
+  }
+  if (halfAt != null) rows.push({ key: "halftime", seconds: halfAt, rank: 3, kind: "mark", label: "Half time" })
+  if (halfAt != null && match.status !== "first_half" && match.status !== "halftime") {
+    rows.push({ key: "second", seconds: halfAt, rank: 4, kind: "mark", label: "Kick off second half" })
+  }
+  if ((match.second_added ?? 0) > 0) {
+    rows.push({
+      key: "extra-second",
+      seconds: typeof match.second_added_at === "number" ? match.second_added_at : (halfAt ?? halfLength) + halfLength,
+      rank: 5,
+      kind: "mark",
+      label: `Extra time +${match.second_added}`,
+    })
+  }
+  if (fullAt != null) rows.push({ key: "fulltime", seconds: fullAt, rank: 6, kind: "mark", label: "Full time" })
+  for (const event of events) {
+    rows.push({
+      key: `event-${event.id}`,
+      seconds: typeof event.clock_seconds === "number" ? event.clock_seconds : (event.minute ?? 0) * 60,
+      rank: 1,
+      kind: "event",
+      event,
+    })
+  }
+  return rows.sort((a, b) => a.seconds - b.seconds || a.rank - b.rank)
+}
+
 function MatchTimeline({
-  events,
+  rows,
   homeTeamId,
   names,
   abandoned,
   reason,
 }: {
-  events: EventRow[]
+  rows: TimelineRow[]
   homeTeamId: number
   names: Map<number, string>
   abandoned: boolean
@@ -1261,24 +1372,41 @@ function MatchTimeline({
 }) {
   return (
     <section className="timeline" aria-label="Match timeline">
-      {events.length === 0 ? <p className="timeline-empty">No goals, cards, or substitutions.</p> : null}
+      {rows.length === 0 ? <p className="timeline-empty">No goals, cards, or substitutions.</p> : null}
       <ol>
-        {events.map((event) => {
+        {rows.map((row) => {
+          const stamp = formatClock(row.seconds)
+          if (row.kind === "mark") {
+            return (
+              <li key={row.key} className="mark">
+                <div className="event blank" />
+                <span className="minute">{stamp}</span>
+                <div className="event">
+                  <span className="event-copy">
+                    <strong>{row.label}</strong>
+                  </span>
+                </div>
+                <span className="sr-only">
+                  {stamp} {row.label}
+                </span>
+              </li>
+            )
+          }
+          const event = row.event
           const side = event.team_id === homeTeamId ? "home" : "away"
           const name = names.get(event.player_id) ?? "Player"
           const label = timelineLabel(event.kind, event, names)
-          const minute = event.minute == null ? "–" : `${event.minute}'`
           return (
-            <li key={event.id} className={side}>
+            <li key={row.key} className={side}>
               <div className={side === "home" ? "event" : "event blank"}>
                 {side === "home" ? <TimelineFact event={event} names={names} side="home" /> : null}
               </div>
-              <span className="minute">{minute}</span>
+              <span className="minute">{stamp}</span>
               <div className={side === "away" ? "event" : "event blank"}>
                 {side === "away" ? <TimelineFact event={event} names={names} side="away" /> : null}
               </div>
               <span className="sr-only">
-                {minute} {name}. {label}
+                {stamp} {name}. {label}
               </span>
             </li>
           )
@@ -1379,33 +1507,6 @@ function timelineLabel(kind: string, event: EventRow, names: Map<number, string>
     return on ? `Substitution · ${on}` : "Substitution"
   }
   return kind
-}
-
-function eventLabel(kind: string) {
-  switch (kind) {
-    case "goal":
-      return "Goal"
-    case "yellow":
-      return "Yellow"
-    case "red":
-      return "Red"
-    case "second_yellow":
-      return "Second yellow"
-    case "substitution":
-      return "Sub"
-    default:
-      return kind
-  }
-}
-
-function eventText(event: EventRow, names: Map<number, string>) {
-  const name = names.get(event.player_id) ?? "Player"
-  if (event.kind === "goal" && event.assist_player_id) {
-    return `${name}, assist ${names.get(event.assist_player_id) ?? "Player"}`
-  }
-  if (event.kind !== "substitution") return name
-  const on = event.replacement_player_id ? (names.get(event.replacement_player_id) ?? "Player") : "Player"
-  return `${name} off, ${on} on`
 }
 
 async function fetchMatch(matchId: number) {

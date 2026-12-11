@@ -677,6 +677,8 @@ h2.with-mark { display: flex; align-items: center; gap: 8px; text-transform: non
 .clock { margin: 4px 0 8px; font-size: 22px; font-weight: 800; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
 .clock.paused { color: var(--live); }
 .clock .stoppage { margin-left: 8px; color: var(--live); font-size: 16px; }
+.stamps { margin: 0 0 10px; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.result-time { margin: 8px 0 0; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .added-card {
   margin: 8px 0 12px;
   padding: 14px;
@@ -791,20 +793,21 @@ button.abandon-btn:disabled { opacity: 0.55; }
 .timeline li {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 48px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) 62px minmax(0, 1fr);
   align-items: center;
   column-gap: 10px;
 }
 .timeline .minute {
-  width: 48px;
-  height: 48px;
+  width: 62px;
+  height: 62px;
   border-radius: 50%;
   display: grid;
   place-items: center;
   background: #e6ece8;
   color: #1c2822;
-  font-size: 13px;
+  font-size: 11px;
   font-weight: 800;
+  letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
   z-index: 1;
   box-shadow: 0 0 0 4px rgba(12, 36, 28, 0.35);
