@@ -267,7 +267,7 @@ export function MatchPage() {
       {recording ? <p className="tap-hint">Tap a score to record a goal, card, or substitution.</p> : null}
       {homePitch.playingShort || awayPitch.playingShort ? (
         <p className="short">
-          {[homePitch.playingShort ? `${match.home?.name ?? "Home"} playing short` : "", awayPitch.playingShort ? `${match.away?.name ?? "Away"} playing short` : ""]
+          {[homePitch.playingShort ? `${match.home?.name ?? "Home"} can bring a substitute on` : "", awayPitch.playingShort ? `${match.away?.name ?? "Away"} can bring a substitute on` : ""]
             .filter(Boolean)
             .join(" · ")}
         </p>
@@ -1020,7 +1020,11 @@ function TeamSheet({
   const players = team?.players ?? []
   const byId = new Map(players.map((player) => [player.id, player]))
   const onPitch = orderSquad(players.filter((player) => pitch.on.has(player.id)))
+  const replacing = orderSquad(
+    pitch.toReplace.map((id) => byId.get(id)).filter((player): player is Player => Boolean(player)),
+  )
   const bench = orderSquad(pitch.bench.map((id) => byId.get(id)).filter((player): player is Player => Boolean(player)))
+  const canChange = onPitch.length + replacing.length > 0 && bench.length > 0
   const titleId = "team-sheet-title"
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -1062,7 +1066,7 @@ function TeamSheet({
             <button
               type="button"
               className="choice sub"
-              disabled={busy || !canSub || onPitch.length < 1 || bench.length < 1}
+              disabled={busy || !canSub || !canChange}
               onClick={() => onChange({ teamId: sheet.teamId, step: "sub", offId: null, onId: null, minute: String(minuteNow) })}
             >
               Substitute
@@ -1097,8 +1101,8 @@ function TeamSheet({
             <p className="muted">
               {sheet.kind === "goal" ? "Goal" : secondYellow ? "Second yellow" : sheet.kind === "yellow" ? "Yellow" : "Red"}
             </p>
-            {secondYellow ? <p className="short">A second yellow sends this player off. They cannot be replaced.</p> : null}
-            {sheet.kind === "red" && selected ? <p className="short">A straight red sends this player off. The side plays short.</p> : null}
+            {secondYellow ? <p className="short">A second yellow sends this player off. Bring a substitute on in their place.</p> : null}
+            {sheet.kind === "red" && selected ? <p className="short">This player is sent off. Bring a substitute on in their place.</p> : null}
             <div className="pick-list">
               {onPitch.length === 0 ? <p className="empty">Nobody is on the pitch.</p> : null}
               {onPitch.map((player) => {
@@ -1177,6 +1181,7 @@ function TeamSheet({
           >
             <p className="side-label">Coming off</p>
             <div className="pick-list">
+              {onPitch.length + replacing.length === 0 ? <p className="empty">Nobody can come off.</p> : null}
               {onPitch.map((player) => (
                 <button
                   key={player.id}
@@ -1188,6 +1193,20 @@ function TeamSheet({
                   <VectorMark kind="player" id={player.id} name={player.name} size={28} />
                   {player.shirt_number ? <em>{player.shirt_number}</em> : null}
                   <span className="name">{player.name}</span>
+                </button>
+              ))}
+              {replacing.map((player) => (
+                <button
+                  key={player.id}
+                  type="button"
+                  className="player-pick"
+                  aria-pressed={sheet.offId === player.id}
+                  onClick={() => onChange({ ...sheet, offId: player.id, onId: sheet.onId === player.id ? null : sheet.onId })}
+                >
+                  <VectorMark kind="player" id={player.id} name={player.name} size={28} />
+                  {player.shirt_number ? <em>{player.shirt_number}</em> : null}
+                  <span className="name">{player.name}</span>
+                  <em>Sent off</em>
                 </button>
               ))}
             </div>
@@ -1208,7 +1227,7 @@ function TeamSheet({
                 </button>
               ))}
             </div>
-            <p className="muted">Rolling subs. A player who comes off can come back on. A sent-off player stays off, and the side plays short.</p>
+            <p className="muted">Anyone who comes off can come back on. Pick a sent-off player here to bring a substitute on in their place.</p>
             <label>
               Time
               <input

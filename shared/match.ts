@@ -258,6 +258,7 @@ export function pitchState(
   const starters = startingIds(players, starterLimit, named)
   const on = new Set(starters)
   const sentOff = new Set<number>()
+  const replacedOff = new Set<number>()
   let substitutions = 0
   for (const event of events) {
     if (event.team_id !== teamId) continue
@@ -266,23 +267,30 @@ export function pitchState(
       on.delete(event.player_id)
     } else if (event.kind === "substitution") {
       substitutions += 1
-      if (sentOff.has(event.player_id)) continue
-      on.delete(event.player_id)
-      if (event.replacement_player_id != null && !sentOff.has(event.replacement_player_id)) {
-        on.add(event.replacement_player_id)
+      const replacementId = event.replacement_player_id
+      const replacementOk = replacementId != null && !sentOff.has(replacementId)
+      if (sentOff.has(event.player_id)) {
+        if (!replacedOff.has(event.player_id) && replacementOk) {
+          replacedOff.add(event.player_id)
+          on.add(replacementId)
+        }
+        continue
       }
+      on.delete(event.player_id)
+      if (replacementOk) on.add(replacementId)
     }
   }
-  const bench = orderSquad(players)
-    .map((player) => player.id)
-    .filter((id) => !on.has(id) && !sentOff.has(id))
+  const ordered = orderSquad(players).map((player) => player.id)
+  const bench = ordered.filter((id) => !on.has(id) && !sentOff.has(id))
+  const toReplace = ordered.filter((id) => sentOff.has(id) && !replacedOff.has(id))
   return {
     starters,
     on,
     sentOff,
     bench,
+    toReplace,
     substitutions,
-    playingShort: sentOff.size > 0 && on.size < starters.length,
+    playingShort: toReplace.length > 0,
   }
 }
 
@@ -328,8 +336,9 @@ export function refuseSub(input: {
   if (!substitutionsOpen(input.status, input.pausedAt)) return "Substitutions are only during the match"
   if (input.offId === input.onId) return "Pick two different players"
   const pitch = pitchState(input.players, input.teamId, input.events, input.starterLimit, input.named)
-  if (pitch.sentOff.has(input.offId)) return "A sent-off player cannot be substituted. The side plays short."
-  if (!pitch.on.has(input.offId)) return "That player is not on the pitch"
+  const replacing = pitch.toReplace.includes(input.offId)
+  if (pitch.sentOff.has(input.offId) && !replacing) return "That player has already been replaced"
+  if (!replacing && !pitch.on.has(input.offId)) return "That player is not on the pitch"
   if (pitch.sentOff.has(input.onId)) return "A sent-off player cannot come back on"
   if (pitch.on.has(input.onId)) return "That player is already on the pitch"
   if (!pitch.bench.includes(input.onId)) return "Pick a player from the bench"
