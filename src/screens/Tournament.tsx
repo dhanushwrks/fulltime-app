@@ -179,19 +179,14 @@ function MatchesPanel({
     }
   }
 
+  const canAdd = isAdmin && board.teams.length >= 2
+
   return (
-    <div className="panel">
+    <div className={canAdd ? "panel has-add" : "panel"}>
       {banner ? <p className="error inset">{banner}</p> : null}
-      {busy ? <Loader label="Saving" compact /> : null}
-      {error ? <p className="error inset">{error}</p> : null}
-      {isAdmin && board.teams.length >= 2 ? (
-        <div className="inset">
-          <button className="go-btn" type="button" disabled={busy} onClick={() => setCreating(true)}>
-            Create match
-          </button>
-        </div>
-      ) : null}
-      {board.matches.length === 0 ? <p className="empty inset">No fixtures yet. Create a match, or generate them from Teams.</p> : null}
+      {busy && !creating ? <Loader label="Saving" compact /> : null}
+      {error && !creating ? <p className="error inset">{error}</p> : null}
+      {board.matches.length === 0 ? <p className="empty inset">No fixtures yet. Add a match, or generate them from Teams.</p> : null}
       {board.matches.map((match) => {
         const live = isLive(match.status)
         const finished = match.status === "finished"
@@ -313,13 +308,24 @@ function MatchesPanel({
           }}
         />
       ) : null}
+      {canAdd ? (
+        <div className="fixture-add">
+          <button className="go-btn" type="button" disabled={busy} onClick={() => { setError(null); setCreating(true) }}>
+            Add match
+          </button>
+        </div>
+      ) : null}
       {creating ? (
         <CreateMatchDialog
           teams={board.teams}
           fixtureType={board.tournament.fixture_type}
           busy={busy}
+          error={error}
           onCancel={() => {
-            if (!busy) setCreating(false)
+            if (!busy) {
+              setError(null)
+              setCreating(false)
+            }
           }}
           onCreate={(payload) => {
             setBusy(true)
@@ -328,7 +334,7 @@ function MatchesPanel({
               .then(() => onChanged())
               .then(() => setCreating(false))
               .catch((reason: unknown) => {
-                setError(reason instanceof Error ? reason.message : "Could not create the match")
+                setError(reason instanceof Error ? reason.message : "Could not add the match")
               })
               .finally(() => setBusy(false))
           }}
@@ -385,12 +391,14 @@ function CreateMatchDialog({
   teams,
   fixtureType,
   busy,
+  error: saveError,
   onCancel,
   onCreate,
 }: {
   teams: Team[]
   fixtureType: string | null | undefined
   busy: boolean
+  error: string | null
   onCancel: () => void
   onCreate: (payload: { homeTeamId: number; awayTeamId: number; stage: string | null; kickoffAt: string | null }) => void
 }) {
@@ -410,7 +418,7 @@ function CreateMatchDialog({
   return (
     <div className="dialog-back" role="presentation" onClick={() => { if (!busy) onCancel() }}>
       <form
-        className="dialog"
+        className="dialog add-sheet"
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
@@ -436,7 +444,7 @@ function CreateMatchDialog({
           onCreate({ homeTeamId, awayTeamId, stage: stage || null, kickoffAt })
         }}
       >
-        <h2 id={titleId}>Create match</h2>
+        <h2 id={titleId}>Add match</h2>
         <label className="stack-label">
           Home
           <select value={homeId} onChange={(event) => setHomeId(event.target.value)}>
@@ -471,9 +479,10 @@ function CreateMatchDialog({
           <input type="datetime-local" value={kickoff} onChange={(event) => setKickoff(event.target.value)} />
         </label>
         {error ? <p className="error" role="alert">{error}</p> : null}
+        {saveError ? <p className="error" role="alert">{saveError}</p> : null}
         <div className="dialog-actions">
           <button type="button" className="secondary" disabled={busy} onClick={onCancel}>Cancel</button>
-          <button type="submit" className="go-btn" disabled={busy}>{busy ? "Saving" : "Create"}</button>
+          <button type="submit" className="go-btn" disabled={busy}>{busy ? "Saving" : "Add match"}</button>
         </div>
       </form>
     </div>

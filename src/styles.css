@@ -167,6 +167,16 @@ a { color: inherit; }
 .dock a.active { color: var(--good); background: transparent; }
 
 .inset { margin: 0 var(--gutter) 12px; }
+.panel.has-add { padding-bottom: 72px; }
+.fixture-add {
+  position: fixed;
+  z-index: 25;
+  left: 50%;
+  bottom: calc(74px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  width: min(448px, calc(100% - 32px));
+}
+.fixture-add .go-btn { margin-top: 0; box-shadow: 0 8px 24px rgba(16, 24, 20, 0.18); }
 .pad { margin: 16px; }
 .match-card, .team-card, .table-card, .stat-card {
   background: var(--card);
