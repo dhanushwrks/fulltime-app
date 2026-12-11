@@ -942,7 +942,7 @@ function TeamSheet({
             >
               Substitute
             </button>
-            {!canSub ? <p className="muted">Substitutions wait until play is stopped.</p> : null}
+            {!canSub ? <p className="muted">Substitutions are only during the match.</p> : null}
             {canSub && subsLeft < 1 ? <p className="muted">This side has used all {subLimit} substitutions.</p> : null}
             <button type="button" className="ghost wide" onClick={onClose}>
               Cancel

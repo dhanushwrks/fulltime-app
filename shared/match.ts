@@ -130,10 +130,9 @@ export function openPlay(status: string, pausedAt: string | null | undefined) {
   return PLAYING_PHASES.has(status) && !pausedAt
 }
 
-export function substitutionsOpen(status: string, pausedAt: string | null | undefined) {
-  if (isOver(status) || status === "scheduled") return false
-  if (pausedAt) return PLAYING_PHASES.has(status)
-  return status === "halftime" || status === "extra_halftime"
+export function substitutionsOpen(status: string, pausedAt?: string | null) {
+  void pausedAt
+  return isLive(status)
 }
 
 export function squadSize(playerCount: number | null | undefined, subCount: number | null | undefined) {
@@ -256,7 +255,7 @@ export function refuseSub(input: {
 }) {
   if (input.status === "abandoned") return "This match is abandoned"
   if (input.status === "finished") return "This match is already over"
-  if (!substitutionsOpen(input.status, input.pausedAt)) return "Substitutions wait until play is stopped"
+  if (!substitutionsOpen(input.status, input.pausedAt)) return "Substitutions are only during the match"
   if (input.offId === input.onId) return "Pick two different players"
   const pitch = pitchState(input.players, input.teamId, input.events, input.starterLimit, input.named)
   if (pitch.sentOff.has(input.offId)) return "A sent-off player cannot be substituted. The side plays short."
