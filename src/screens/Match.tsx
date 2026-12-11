@@ -5,13 +5,13 @@ import { Console } from "../components/Console"
 import { Loader, Spinner } from "../components/Loader"
 import { TeamBadge } from "../components/TeamBadge"
 import { VectorMark } from "../components/VectorMark"
-import { liveClock } from "../lib/clock"
 import { adminCall, loadBoard } from "../lib/api"
 import { useSession } from "../lib/session"
 import { supabase } from "../lib/supabase"
 import {
-  canEditExtra,
-  eventMinute,
+  addedPrompt,
+  clockSeconds,
+  formatClock,
   isLive,
   isOver,
   openPlay,
@@ -30,6 +30,9 @@ type MatchRow = {
   round: number
   status: string
   extra_minutes?: number
+  played_seconds?: number | null
+  first_added?: number | null
+  second_added?: number | null
   phase_started_at?: string | null
   paused_at?: string | null
   home_xi?: number[] | null
@@ -79,10 +82,10 @@ export function MatchPage() {
   const [detail, setDetail] = useState<Detail | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [extraDraft, setExtraDraft] = useState("0")
+  const [addedDraft, setAddedDraft] = useState("")
   const [abandonReason, setAbandonReason] = useState("")
   const [abandonOpen, setAbandonOpen] = useState(false)
-  const [kickOpen, setKickOpen] = useState(false)
+  const [whistleOpen, setWhistleOpen] = useState(false)
   const [cancelOpen, setCancelOpen] = useState(false)
   const [sheet, setSheet] = useState<RecordSheet | null>(null)
   const holdError = useRef(false)
@@ -90,7 +93,8 @@ export function MatchPage() {
   const match = detail?.matches.find((row) => row.id === matchId)
   const half = detail?.tournament.half_minutes ?? 45
   const extra = match?.extra_minutes ?? detail?.tournament.extra_minutes ?? 0
-  const clock = useClock(match?.status ?? "scheduled", match?.phase_started_at ?? null, half, extra, match?.paused_at ?? null)
+  const played = match && "played_seconds" in match ? (match.played_seconds ?? 0) : null
+  const clock = useClock(match?.status ?? "scheduled", match?.phase_started_at ?? null, half, extra, match?.paused_at ?? null, played)
 
   useEffect(() => {
     let stop = false
@@ -122,13 +126,12 @@ export function MatchPage() {
   }, [matchId])
 
   useEffect(() => {
-    if (!match) return
-    setExtraDraft(String(match.extra_minutes ?? 0))
-  }, [match?.id, match?.extra_minutes])
+    setAddedDraft("")
+  }, [match?.id, match?.status])
 
   useEffect(() => {
     setSheet(null)
-    setKickOpen(false)
+    setWhistleOpen(false)
     setAbandonOpen(false)
   }, [match?.id, match?.status, match?.paused_at])
 
@@ -156,14 +159,14 @@ export function MatchPage() {
     }
   }
 
-  function saveExtra(event: FormEvent) {
+  function saveAdded(event: FormEvent) {
     event.preventDefault()
-    const extraMinutes = Number(extraDraft)
-    if (!Number.isInteger(extraMinutes) || extraMinutes < 0 || extraMinutes > 30) {
-      note("Extra time must be 0–30 minutes")
+    const minutes = Number(addedDraft)
+    if (addedDraft.trim() === "" || !Number.isInteger(minutes) || minutes < 0 || minutes > 30) {
+      note("Added time must be 0–30 minutes")
       return
     }
-    run({ action: "setMatchExtra", matchId, extraMinutes })
+    void run({ action: "addTime", matchId, minutes })
   }
 
   if (error && !detail) return <p className="error">{error}</p>
@@ -184,13 +187,22 @@ export function MatchPage() {
   const limits = squadSize(detail.tournament.player_count, detail.tournament.sub_count)
   const homePitch = pitchState(home?.players ?? [], match.home_team_id, events, limits.starters, namedIds(match.home_xi))
   const awayPitch = pitchState(away?.players ?? [], match.away_team_id, events, limits.starters, namedIds(match.away_xi))
-  const editingExtra = isAdmin && canEditExtra(match.status)
   const over = isOver(match.status)
   const paused = Boolean(match.paused_at)
   const scoring = openPlay(match.status, match.paused_at)
   const stopping = substitutionsOpen(match.status, match.paused_at)
   const recording = isAdmin && !over && match.status !== "scheduled"
   const linedUp = match.status === "scheduled"
+  const promptKind = addedPrompt(match.status, clock.seconds, half, played, match.first_added, match.second_added)
+  const askAdded =
+    isAdmin && promptKind != null && (promptKind === "first" ? "first_added" in match : "second_added" in match)
+  const stoppage =
+    match.status === "first_half" || match.status === "halftime"
+      ? (match.first_added ?? 0)
+      : match.status === "second_half"
+        ? (match.second_added ?? 0)
+        : 0
+  const whistle = whistleCopy(match.status, clock.label)
 
   return (
     <Console title={detail.tournament.name} tournamentId={detail.tournament.id} section="matches">
@@ -202,7 +214,12 @@ export function MatchPage() {
       <p className={isLive(match.status) ? "phase live" : "phase"}>
         {paused ? `${phaseLabel(match.status)} · paused` : phaseLabel(match.status)}
       </p>
-      {isLive(match.status) ? <p className={paused ? "clock paused" : "clock"}>{paused ? `Paused ${clock.label}` : clock.label}</p> : null}
+      {isLive(match.status) ? (
+        <p className={paused ? "clock paused" : "clock"}>
+          {paused ? `Paused ${clock.label}` : clock.label}
+          {stoppage > 0 ? <span className="stoppage">+{stoppage}</span> : null}
+        </p>
+      ) : null}
       <div className="scoreboard">
         <ScoreFace
           interactive={recording}
@@ -247,44 +264,37 @@ export function MatchPage() {
         />
       ) : null}
 
-      {editingExtra ? (
-        <form className="form" onSubmit={saveExtra}>
+      {askAdded ? (
+        <form className="form added-card" onSubmit={saveAdded}>
+          <p className="kicker">Added time</p>
+          <p className="muted">
+            {promptKind === "first"
+              ? "These minutes are added to the end of the first half. Save them before ending the half."
+              : "These minutes are added to the clock. Save them before ending the match."}
+          </p>
           <label>
-            Extra time (min)
+            {promptKind === "first" ? "Minutes to add at the end of the first half" : "Minutes to add to the clock"}
             <input
               type="number"
               min={0}
               max={30}
               step={1}
               inputMode="numeric"
-              value={extraDraft}
-              onChange={(event) => setExtraDraft(event.target.value)}
+              value={addedDraft}
+              onChange={(event) => setAddedDraft(event.target.value)}
             />
           </label>
           <button className="secondary" type="submit" disabled={busy}>
-            Save extra time
+            {promptKind === "first" ? "Add to the first half" : "Add to the clock"}
           </button>
         </form>
-      ) : (match.extra_minutes ?? 0) > 0 ? (
-        <p className="muted">Extra time {match.extra_minutes} min</p>
       ) : null}
 
       {isAdmin && !over ? (
         <div className="whistle-block">
           <p className="kicker">Referee's whistle</p>
-          <button
-            className="whistle"
-            type="button"
-            disabled={busy}
-            onClick={() => {
-              if (match.status === "scheduled") {
-                setKickOpen(true)
-                return
-              }
-              void run({ action: "whistle", matchId: match.id })
-            }}
-          >
-            {whistleLabel(match.status, extra)}
+          <button className="whistle" type="button" disabled={busy || askAdded} onClick={() => setWhistleOpen(true)}>
+            {whistleLabel(match.status)}
           </button>
           {openPlay(match.status, null) ? (
             <button
@@ -382,19 +392,19 @@ export function MatchPage() {
           }}
         />
       ) : null}
-      {kickOpen ? (
+      {whistleOpen ? (
         <ConfirmDialog
-          title="Kick off?"
-          body="The whistle starts the clock. Each side uses the players in the starting side."
-          confirmLabel="Kick off"
+          title={whistle.title}
+          body={whistle.body}
+          confirmLabel={whistle.confirm}
           busy={busy}
           danger={false}
           onCancel={() => {
-            if (!busy) setKickOpen(false)
+            if (!busy) setWhistleOpen(false)
           }}
           onConfirm={() => {
             void run({ action: "whistle", matchId: match.id }).then((saved) => {
-              if (saved) setKickOpen(false)
+              if (saved) setWhistleOpen(false)
             })
           }}
         />
@@ -1185,6 +1195,7 @@ function useClock(
   half: number,
   extra: number,
   pausedAt: string | null,
+  playedSeconds: number | null,
 ) {
   const [now, setNow] = useState(() => Date.now())
   const running = openPlay(status, pausedAt)
@@ -1193,9 +1204,39 @@ function useClock(
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(timer)
   }, [running])
-  const minute = eventMinute(status, phaseStartedAt, half, extra, now, pausedAt)
-  const label = liveClock(status, phaseStartedAt, half, extra, pausedAt, now) ?? `${String(minute).padStart(2, "0")}:00`
-  return { minute, label }
+  const seconds = clockSeconds(status, phaseStartedAt, half, extra, pausedAt, now, playedSeconds)
+  return { minute: Math.min(150, Math.floor(seconds / 60)), label: formatClock(seconds), seconds }
+}
+
+function whistleCopy(status: string, label: string) {
+  switch (status) {
+    case "scheduled":
+      return {
+        title: "Kick off?",
+        body: "The whistle starts the clock. Each side uses the players in the starting side.",
+        confirm: "Kick off",
+      }
+    case "first_half":
+      return {
+        title: "End the first half?",
+        body: `The break starts at ${label}. The second half continues from there.`,
+        confirm: "End first half",
+      }
+    case "halftime":
+      return {
+        title: "Kick off the second half?",
+        body: `The clock continues from ${label}.`,
+        confirm: "Kick off",
+      }
+    case "second_half":
+      return {
+        title: "End the match?",
+        body: `Full time at ${label}.`,
+        confirm: "End match",
+      }
+    default:
+      return { title: "Move the match on?", body: "This blows the next whistle.", confirm: "Whistle" }
+  }
 }
 
 function namedIds(value: number[] | null | undefined) {

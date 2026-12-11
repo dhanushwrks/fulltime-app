@@ -39,28 +39,28 @@ export function phaseLabel(status: string) {
   }
 }
 
-export function whistleLabel(status: string, extraMinutes: number) {
+export function whistleLabel(status: string) {
   switch (status) {
     case "scheduled":
       return "Kick off"
     case "first_half":
-      return "Half time"
+      return "End first half"
     case "halftime":
-      return "Second half"
+      return "Kick off second half"
     case "second_half":
-      return extraMinutes > 0 ? "Extra time" : "Full time"
+      return "End match"
     case "extra_first":
       return "Break"
     case "extra_halftime":
       return "Restart"
     case "extra_second":
-      return "Full time"
+      return "End match"
     default:
       return ""
   }
 }
 
-export function nextPhase(status: string, extraMinutes: number) {
+export function nextPhase(status: string) {
   switch (status) {
     case "scheduled":
       return "first_half"
@@ -69,16 +69,69 @@ export function nextPhase(status: string, extraMinutes: number) {
     case "halftime":
       return "second_half"
     case "second_half":
-      return extraMinutes > 0 ? "extra_first" : "finished"
+    case "extra_second":
+      return "finished"
     case "extra_first":
       return "extra_halftime"
     case "extra_halftime":
       return "extra_second"
-    case "extra_second":
-      return "finished"
     default:
       return null
   }
+}
+
+export function phaseElapsedSeconds(
+  phaseStartedAt: string | null | undefined,
+  pausedAt: string | null | undefined,
+  now = Date.now(),
+) {
+  const stamp = pausedAt ? Date.parse(pausedAt) : now
+  const start = phaseStartedAt ? Date.parse(phaseStartedAt) : Number.NaN
+  if (!Number.isFinite(stamp) || !Number.isFinite(start)) return 0
+  return Math.max(0, Math.floor((stamp - start) / 1000))
+}
+
+export function formatClock(totalSeconds: number) {
+  const seconds = Math.max(0, Math.floor(totalSeconds))
+  const minutes = Math.floor(seconds / 60)
+  const remain = seconds % 60
+  return `${String(minutes).padStart(2, "0")}:${String(remain).padStart(2, "0")}`
+}
+
+export function clockSeconds(
+  status: string,
+  phaseStartedAt: string | null | undefined,
+  halfMinutes: number,
+  extraMinutes: number,
+  pausedAt: string | null | undefined,
+  now = Date.now(),
+  playedSeconds: number | null = null,
+) {
+  const half = Math.max(0, halfMinutes)
+  const extra = Math.max(0, extraMinutes)
+  const banked = playedSeconds == null ? null : Math.max(0, playedSeconds)
+  if (status === "halftime") return banked ?? half * 60
+  if (status === "extra_halftime") return (half * 2 + extra) * 60
+  if (!PLAYING_PHASES.has(status)) return 0
+  const offset = status === "second_half" ? (banked ?? half * 60) : minuteOffset(status, half, extra) * 60
+  return offset + phaseElapsedSeconds(phaseStartedAt, pausedAt, now)
+}
+
+export function addedPrompt(
+  status: string,
+  totalSeconds: number,
+  halfMinutes: number,
+  playedSeconds: number | null,
+  firstAdded: number | null | undefined,
+  secondAdded: number | null | undefined,
+) {
+  const mark = Math.max(0, halfMinutes - 1) * 60
+  if (status === "first_half" && firstAdded == null && totalSeconds >= mark) return "first" as const
+  if (status === "second_half" && secondAdded == null) {
+    const start = playedSeconds == null ? Math.max(0, halfMinutes) * 60 : Math.max(0, playedSeconds)
+    if (totalSeconds >= start + mark) return "second" as const
+  }
+  return null
 }
 
 export function minuteOffset(status: string, halfMinutes: number, extraMinutes: number) {
@@ -101,15 +154,12 @@ export function eventMinute(
   extraMinutes: number,
   now = Date.now(),
   pausedAt: string | null = null,
+  playedSeconds: number | null = null,
 ) {
-  if (status === "halftime") return halfMinutes
-  if (status === "extra_halftime") return halfMinutes * 2 + Math.max(0, extraMinutes)
-  const offset = minuteOffset(status, halfMinutes, extraMinutes)
-  if (!phaseStartedAt || !PLAYING_PHASES.has(status)) return offset
-  const stamp = pausedAt ? Date.parse(pausedAt) : now
-  if (!Number.isFinite(stamp)) return offset
-  const elapsed = Math.max(0, Math.floor((stamp - Date.parse(phaseStartedAt)) / 60000))
-  return Math.min(150, offset + elapsed)
+  return Math.min(
+    150,
+    Math.floor(clockSeconds(status, phaseStartedAt, halfMinutes, extraMinutes, pausedAt, now, playedSeconds) / 60),
+  )
 }
 
 const EXTRA_EDIT_PHASES = new Set(["scheduled", "first_half", "halftime", "second_half"])

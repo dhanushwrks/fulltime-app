@@ -1,6 +1,7 @@
 import {
   eventMinute,
   nextPhase,
+  phaseElapsedSeconds,
   PLAYING_PHASES,
   refuseCard,
   refuseSub,
@@ -21,13 +22,14 @@ type Body = {
   playerId?: number
   replacementId?: number
   minute?: number
+  minutes?: number
   playerIds?: number[]
   kind?: string
   reason?: string
   assistId?: number | null
 }
 
-const ACTIONS = new Set(["whistle", "pause", "resume", "abandon", "setLineup", "recordEvent", "substitute"])
+const ACTIONS = new Set(["whistle", "pause", "resume", "abandon", "setLineup", "recordEvent", "substitute", "addTime"])
 
 export async function refereeAction(
   body: Body,
@@ -41,6 +43,7 @@ export async function refereeAction(
   if (body.action === "abandon") return abandon(body, db, fail)
   if (body.action === "setLineup") return setLineup(body, db, fail)
   if (body.action === "recordEvent") return recordEvent(body, db, fail)
+  if (body.action === "addTime") return addTime(body, db, fail)
   return substitute(body, db, fail)
 }
 
@@ -57,9 +60,7 @@ async function whistle(body: Body, db: Db, fail: (message: string, status?: numb
   const { match, tournament, players } = desk
   if (match.status === "abandoned") return fail("This match is abandoned")
   if (match.status === "finished") return fail("This match is already over")
-  const extra = extraMinutesOf(match, tournament)
-  if ("error" in extra) return fail(extra.error)
-  const status = nextPhase(match.status, extra.minutes)
+  const status = nextPhase(match.status)
   if (!status) return fail("This match is already over")
   const now = new Date().toISOString()
   const patch: Record<string, unknown> = {
@@ -67,6 +68,9 @@ async function whistle(body: Body, db: Db, fail: (message: string, status?: numb
     started_at: match.started_at ?? now,
     phase_started_at: now,
     paused_at: null,
+  }
+  if (match.status === "first_half") {
+    patch.played_seconds = phaseElapsedSeconds(match.phase_started_at, match.paused_at ?? null, Date.now())
   }
   if (match.status === "scheduled") {
     const { starters } = squadSize(tournament?.player_count, tournament?.sub_count)
@@ -192,6 +196,7 @@ async function recordEvent(body: Body, db: Db, fail: (message: string, status?: 
     extra.minutes,
     Date.now(),
     match.paused_at ?? null,
+    bankedSeconds(match),
   )
   const minute = confirmedMinute(body.minute, clock)
   if (minute == null) return fail("The minute must be from 0 to 150")
@@ -262,6 +267,7 @@ async function substitute(body: Body, db: Db, fail: (message: string, status?: n
     extra.minutes,
     Date.now(),
     match.paused_at ?? null,
+    bankedSeconds(match),
   )
   const minute = confirmedMinute(body.minute, clock)
   if (minute == null) return fail("The minute must be from 0 to 150")
@@ -328,6 +334,29 @@ function confirmedMinute(value: unknown, clock: number) {
   return whole(value, 0, 150)
 }
 
+async function addTime(body: Body, db: Db, fail: (message: string, status?: number) => Response) {
+  const matchId = whole(body.matchId, 1, 1_000_000_000)
+  const minutes = whole(body.minutes, 0, 30)
+  if (matchId == null || minutes == null) return fail("Added time must be 0–30 minutes")
+  const desk = await loadDesk(db, matchId)
+  if ("error" in desk) return bad(desk, fail)
+  const { match } = desk
+  const column = match.status === "first_half" ? "first_added" : match.status === "second_half" ? "second_added" : null
+  if (!column) return fail("Added time is set while that half is being played")
+  if (!Object.prototype.hasOwnProperty.call(match, column)) {
+    return fail("The database is missing added time. Run the latest SQL migration in the Supabase SQL editor.")
+  }
+  if (match[column] != null) return fail("Added time is already set for this half")
+  const updateError = await updateRow(db, "matches", matchId, { [column]: minutes })
+  if (updateError) return fail(updateError)
+  return Response.json({ minutes })
+}
+
+function bankedSeconds(match: { played_seconds?: number | null }) {
+  if (!Object.prototype.hasOwnProperty.call(match, "played_seconds")) return null
+  return typeof match.played_seconds === "number" ? match.played_seconds : 0
+}
+
 function cleanReason(value: unknown) {
   if (typeof value !== "string") return null
   const reason = value.trim().replace(/\s+/g, " ")
@@ -364,6 +393,9 @@ type RefMatch = {
   tournament_id: number
   paused_at?: string | null
   extra_minutes?: number | null
+  played_seconds?: number | null
+  first_added?: number | null
+  second_added?: number | null
   home_xi?: unknown
   away_xi?: unknown
 }
@@ -385,7 +417,7 @@ async function loadDesk(
     db,
     "matches",
     ["id", "status", "started_at", "phase_started_at", "home_team_id", "away_team_id", "tournament_id"],
-    ["paused_at", "extra_minutes", "home_xi", "away_xi"],
+    ["paused_at", "extra_minutes", "home_xi", "away_xi", "played_seconds", "first_added", "second_added"],
     (query) => query.eq("id", matchId).maybeSingle(),
   )
   if (matchResult.error) return { error: matchResult.error }
