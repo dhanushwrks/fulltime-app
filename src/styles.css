@@ -316,9 +316,6 @@ a { color: inherit; }
   color: #d5e8df;
 }
 .stat-head.boot { background: #0e5c3c; }
-.stat-head.discipline { background: #1b2433; }
-.stat-head.discipline span:last-child { color: #c5ceda; }
-.card-mark { width: 14px; height: 14px; border-radius: 3px; background: #f0c14a; }
 .stat-list { list-style: none; margin: 0; padding: 0; }
 .stat-list li {
   display: grid;
@@ -328,7 +325,6 @@ a { color: inherit; }
   padding: 14px 16px;
   border-top: 1px solid var(--line);
 }
-.stat-list.plain li { grid-template-columns: minmax(0, 1fr) auto; }
 .stat-list li span { display: grid; min-width: 0; }
 .stat-list strong, .stat-list small {
   display: block;
@@ -342,9 +338,6 @@ a { color: inherit; }
 .stat-list b i { color: var(--muted); font-style: normal; font-weight: 650; font-size: 13px; }
 .boot-rank { font-style: normal; font-weight: 800; color: #9aa3ad; }
 .boot-rank.lead { color: #e39b14; }
-.stat-list b.cards { display: flex; gap: 6px; align-items: center; color: var(--ink); font-weight: 700; }
-.stat-list .yc { color: #b7791f; font-style: normal; }
-.stat-list .rc { color: var(--red); font-style: normal; }
 .empty.flat { margin: 0; border-radius: 0; padding: 18px 16px; }
 
 .team-card { padding: 16px; }

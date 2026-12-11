@@ -64,7 +64,6 @@ type Board = {
   teams: Team[]
   matches: MatchRow[]
   events: EventRow[]
-  cards: Array<{ playerId: number; name: string; team: string; yellow: number; red: number }>
 }
 
 export function TournamentPage() {
@@ -376,6 +375,8 @@ function TablePanel({ board }: { board: Board }) {
   const pooled = board.matches.some((match) => match.stage === "pool_a" || match.stage === "pool_b")
   const table = standings(board.teams, board.matches)
   const boot = goldenBoot(board.teams, board.events)
+    .filter((row) => row.goals > 0)
+    .slice(0, 3)
   return (
     <div className="panel">
       {pooled ? (
@@ -404,30 +405,6 @@ function TablePanel({ board }: { board: Board }) {
               </span>
               <b>
                 {row.goals} <i>({row.assists}A)</i>
-              </b>
-            </li>
-          ))}
-        </ol>
-      </section>
-
-      <section className="stat-card" aria-label="Discipline">
-        <header className="stat-head discipline">
-          <span className="card-mark" aria-hidden="true" />
-          <strong>Discipline</strong>
-          <span>YC / RC</span>
-        </header>
-        {board.cards.length === 0 ? <p className="empty flat">No cards yet.</p> : null}
-        <ol className="stat-list plain">
-          {board.cards.map((row) => (
-            <li key={row.playerId}>
-              <span>
-                <strong>{row.name}</strong>
-                <small>{row.team}</small>
-              </span>
-              <b className="cards">
-                <i className="yc">{row.yellow}</i>
-                <span>/</span>
-                <i className="rc">{row.red}</i>
               </b>
             </li>
           ))}
