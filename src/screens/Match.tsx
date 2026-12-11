@@ -98,6 +98,7 @@ export function MatchPage() {
   const [sheet, setSheet] = useState<RecordSheet | null>(null)
   const holdError = useRef(false)
   const loadGen = useRef(0)
+  const saving = useRef(false)
   const match = detail?.matches.find((row) => row.id === matchId)
   const half = detail?.tournament.half_minutes ?? 45
   const extra = match?.extra_minutes ?? detail?.tournament.extra_minutes ?? 0
@@ -154,22 +155,31 @@ export function MatchPage() {
     setError(message)
   }
 
-  async function run(payload: Record<string, unknown>) {
+  async function run(payload: Record<string, unknown>, onSaved?: () => void) {
+    if (saving.current) return false
+    saving.current = true
     setBusy(true)
     setError(null)
     holdError.current = false
     try {
       await adminCall(payload)
-      setBusy(false)
+      onSaved?.()
       const ticket = ++loadGen.current
-      const next = await fetchMatch(matchId)
-      if (ticket === loadGen.current) setDetail(next)
+      try {
+        const next = await fetchMatch(matchId)
+        if (ticket === loadGen.current) setDetail(next)
+      } catch (reason) {
+        if (ticket === loadGen.current) {
+          setError(reason instanceof Error ? reason.message : "Saved, but the sheet did not refresh")
+        }
+      }
       return true
     } catch (reason) {
       holdError.current = true
       setError(reason instanceof Error ? reason.message : "Could not save")
       return false
     } finally {
+      saving.current = false
       setBusy(false)
     }
   }
@@ -251,13 +261,13 @@ export function MatchPage() {
       ) : null}
       <div className="scoreboard">
         <ScoreFace
-          interactive={recording}
+          interactive={recording && !busy}
           score={match.score.home}
           name={match.home?.name ?? "Home"}
           onPress={() => setSheet({ teamId: match.home_team_id, step: "menu" })}
         />
         <ScoreFace
-          interactive={recording}
+          interactive={recording && !busy}
           score={match.score.away}
           name={match.away?.name ?? "Away"}
           crestAfter
@@ -466,27 +476,33 @@ export function MatchPage() {
           onClose={() => setSheet(null)}
           onError={note}
           onEvent={(player, kind, at, assistId, seconds) =>
-            run({
-              action: "recordEvent",
-              matchId: match.id,
-              playerId: player.id,
-              teamId: player.team_id,
-              kind,
-              minute: at,
-              seconds,
-              ...(kind === "goal" && assistId != null ? { assistId } : {}),
-            })
+            run(
+              {
+                action: "recordEvent",
+                matchId: match.id,
+                playerId: player.id,
+                teamId: player.team_id,
+                kind,
+                minute: at,
+                seconds,
+                ...(kind === "goal" && assistId != null ? { assistId } : {}),
+              },
+              () => setSheet(null),
+            )
           }
           onSub={(offId, onId, at, seconds) =>
-            run({
-              action: "substitute",
-              matchId: match.id,
-              playerId: offId,
-              replacementId: onId,
-              teamId: sheet.teamId,
-              minute: at,
-              seconds,
-            })
+            run(
+              {
+                action: "substitute",
+                matchId: match.id,
+                playerId: offId,
+                replacementId: onId,
+                teamId: sheet.teamId,
+                minute: at,
+                seconds,
+              },
+              () => setSheet(null),
+            )
           }
         />
       ) : null}
@@ -1083,6 +1099,7 @@ function TeamSheet({
             className="form"
             onSubmit={async (event) => {
               event.preventDefault()
+              if (busy) return
               const at = sheet.timeEdited ? checkedMinute(sheet.minute) : minuteNow
               const seconds = sheet.timeEdited ? (at ?? 0) * 60 : secondsNow
               const player = sheet.playerId == null ? undefined : byId.get(sheet.playerId)
@@ -1153,7 +1170,8 @@ function TeamSheet({
               />
             </label>
             <button className="whistle" type="submit" disabled={busy}>
-              Save {sheet.kind === "goal" ? "goal" : secondYellow ? "second yellow" : sheet.kind === "yellow" ? "yellow" : "red"}
+              {busy ? <Spinner /> : null}
+              {busy ? "Saving" : `Save ${sheet.kind === "goal" ? "goal" : secondYellow ? "second yellow" : sheet.kind === "yellow" ? "yellow" : "red"}`}
             </button>
             <button type="button" className="ghost wide" onClick={() => onChange({ teamId: sheet.teamId, step: "menu" })}>
               Back
@@ -1165,6 +1183,7 @@ function TeamSheet({
             className="form"
             onSubmit={async (event) => {
               event.preventDefault()
+              if (busy) return
               const at = sheet.timeEdited ? checkedMinute(sheet.minute) : minuteNow
               const seconds = sheet.timeEdited ? (at ?? 0) * 60 : secondsNow
               if (sheet.offId == null || sheet.onId == null) {
@@ -1237,7 +1256,8 @@ function TeamSheet({
               />
             </label>
             <button className="whistle" type="submit" disabled={busy}>
-              Substitute
+              {busy ? <Spinner /> : null}
+              {busy ? "Saving" : "Substitute"}
             </button>
             <button type="button" className="ghost wide" onClick={() => onChange({ teamId: sheet.teamId, step: "menu" })}>
               Back
