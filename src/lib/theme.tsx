@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react"
 
 const THEME_KEY = "fulltime-theme"
 
@@ -6,18 +6,23 @@ export type ThemeName = "dark" | "light"
 
 function storedTheme(): ThemeName {
   try {
-    return localStorage.getItem(THEME_KEY) === "light" ? "light" : "dark"
+    return localStorage.getItem(THEME_KEY) === "dark" ? "dark" : "light"
   } catch {
-    return "dark"
+    return "light"
   }
 }
 
-export function useTheme() {
+const ThemeContext = createContext<{ theme: ThemeName; toggle: () => void }>({
+  theme: "light",
+  toggle() {},
+})
+
+export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setTheme] = useState<ThemeName>(storedTheme)
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
-    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "light" ? "#e4efe4" : "#10241b")
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "light" ? "#0f6b45" : "#10241b")
     try {
       localStorage.setItem(THEME_KEY, theme)
     } catch {
@@ -25,10 +30,20 @@ export function useTheme() {
     }
   }, [theme])
 
-  return {
-    theme,
-    toggle() {
-      setTheme((current) => (current === "light" ? "dark" : "light"))
-    },
-  }
+  return (
+    <ThemeContext.Provider
+      value={{
+        theme,
+        toggle() {
+          setTheme((current) => (current === "light" ? "dark" : "light"))
+        },
+      }}
+    >
+      {children}
+    </ThemeContext.Provider>
+  )
+}
+
+export function useTheme() {
+  return useContext(ThemeContext)
 }
