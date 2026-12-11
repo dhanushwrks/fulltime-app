@@ -1,9 +1,13 @@
 import { useState, type FormEvent } from "react"
+import { Link } from "react-router-dom"
 import { supabase } from "../lib/supabase"
 import { useSession } from "../lib/session"
+import { useTheme } from "../lib/theme"
 
 export function AccountPage() {
   const { email, isAdmin, ready } = useSession()
+  const { theme, toggle } = useTheme()
+  const nextTheme = theme === "light" ? "dark" : "light"
   const [mode, setMode] = useState<"login" | "signup">("login")
   const [address, setAddress] = useState("")
   const [password, setPassword] = useState("")
@@ -52,6 +56,17 @@ export function AccountPage() {
             ? "You can run the desk. Everyone else can still read fixtures without an account."
             : "You can follow fixtures and scores. The desk stays with admins."}
         </p>
+        <button type="button" className="secondary" aria-pressed={theme === "light"} onClick={toggle}>
+          Switch to {nextTheme}
+        </button>
+        <Link className="sheet-btn" to="/">
+          Scores
+        </Link>
+        {isAdmin ? (
+          <Link className="sheet-btn" to="/admin">
+            Desk
+          </Link>
+        ) : null}
         <button
           className="whistle"
           type="button"

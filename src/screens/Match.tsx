@@ -1,5 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react"
 import { Link, useParams } from "react-router-dom"
+import { Console } from "../components/Console"
+import { TeamBadge } from "../components/TeamBadge"
 import { VectorMark } from "../components/VectorMark"
 import { adminCall, loadBoard } from "../lib/api"
 import { useSession } from "../lib/session"
@@ -154,9 +156,10 @@ export function MatchPage() {
   const stopping = substitutionsOpen(match.status, match.paused_at)
 
   return (
-    <section>
+    <Console title={detail.tournament.name} tournamentId={detail.tournament.id} section="matches">
+    <section className="sheet-page">
       <p className="kicker">
-        <Link to={`/t/${detail.tournament.id}`}>{detail.tournament.name}</Link>
+        <Link to={`/t/${detail.tournament.id}`}>Matches</Link>
         <span>Round {match.round}</span>
       </p>
       <p className={isLive(match.status) ? "phase live" : "phase"}>
@@ -167,14 +170,14 @@ export function MatchPage() {
         <div>
           <strong>{match.score.home}</strong>
           <span className="who">
-            <VectorMark kind="team" id={match.home_team_id} name={match.home?.name ?? "Home"} size={28} />
+            <TeamBadge name={match.home?.name ?? "Home"} size={36} />
             <span className="name">{match.home?.name ?? "Home"}</span>
           </span>
         </div>
         <div>
           <strong>{match.score.away}</strong>
           <span className="who">
-            <VectorMark kind="team" id={match.away_team_id} name={match.away?.name ?? "Away"} size={28} />
+            <TeamBadge name={match.away?.name ?? "Away"} size={36} />
             <span className="name">{match.away?.name ?? "Away"}</span>
           </span>
         </div>
@@ -326,13 +329,13 @@ export function MatchPage() {
         }
       />
     </section>
+    </Console>
   )
 }
 
 function TeamBlock({
   title,
   team,
-  teamId,
   pitch,
   events,
   isAdmin,
@@ -371,7 +374,7 @@ function TeamBlock({
   return (
     <>
       <h2 className="with-mark">
-        <VectorMark kind="team" id={team?.id ?? teamId} name={title} size={22} />
+        <TeamBadge name={title} size={28} />
         <span>{title}</span>
       </h2>
       {players.length === 0 ? <p className="empty">No players on this side yet.</p> : null}
