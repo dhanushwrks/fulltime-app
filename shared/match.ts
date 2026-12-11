@@ -105,6 +105,12 @@ export function eventMinute(
   return Math.min(150, offset + elapsed)
 }
 
+const EXTRA_EDIT_PHASES = new Set(["scheduled", "first_half", "halftime", "second_half"])
+
+export function canEditExtra(status: string) {
+  return EXTRA_EDIT_PHASES.has(status)
+}
+
 export function isLive(status: string) {
   return LIVE_PHASES.has(status)
 }
