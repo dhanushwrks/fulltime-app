@@ -76,8 +76,8 @@ type Pitch = ReturnType<typeof pitchState>
 type Side = "start" | "bench"
 type RecordSheet =
   | { teamId: number; step: "menu" }
-  | { teamId: number; step: "kind"; kind: "goal" | "yellow" | "red"; playerId: number | null; assistId: number | null; minute: string }
-  | { teamId: number; step: "sub"; offId: number | null; onId: number | null; minute: string }
+  | { teamId: number; step: "kind"; kind: "goal" | "yellow" | "red"; playerId: number | null; assistId: number | null; minute: string; timeEdited?: boolean }
+  | { teamId: number; step: "sub"; offId: number | null; onId: number | null; minute: string; timeEdited?: boolean }
 
 export function MatchPage() {
   const { id } = useParams()
@@ -104,7 +104,10 @@ export function MatchPage() {
 
   useEffect(() => {
     let stop = false
+    let pending = false
     const refresh = () => {
+      if (pending) return
+      pending = true
       const ticket = ++loadGen.current
       fetchMatch(matchId)
         .then((next) => {
@@ -116,13 +119,16 @@ export function MatchPage() {
           if (stop || ticket !== loadGen.current) return
           setError(reason.message)
         })
+        .finally(() => {
+          pending = false
+        })
     }
     refresh()
-    const timer = window.setInterval(refresh, 4000)
+    const timer = window.setInterval(refresh, 15000)
     const channel = supabase
       .channel(`match-${matchId}`)
-      .on("postgres_changes", { event: "*", schema: "public", table: "matches" }, refresh)
-      .on("postgres_changes", { event: "*", schema: "public", table: "match_events" }, refresh)
+      .on("postgres_changes", { event: "*", schema: "public", table: "matches", filter: `id=eq.${matchId}` }, refresh)
+      .on("postgres_changes", { event: "*", schema: "public", table: "match_events", filter: `match_id=eq.${matchId}` }, refresh)
       .subscribe()
     return () => {
       stop = true
@@ -428,6 +434,7 @@ export function MatchPage() {
         <TeamSheet
           sheet={sheet}
           minuteNow={clock.minute}
+          secondsNow={clock.seconds}
           busy={busy}
           error={error}
           teamName={sheet.teamId === match.home_team_id ? (match.home?.name ?? "Home") : (match.away?.name ?? "Away")}
@@ -440,7 +447,7 @@ export function MatchPage() {
           onChange={setSheet}
           onClose={() => setSheet(null)}
           onError={note}
-          onEvent={(player, kind, at, assistId) =>
+          onEvent={(player, kind, at, assistId, seconds) =>
             run({
               action: "recordEvent",
               matchId: match.id,
@@ -448,11 +455,11 @@ export function MatchPage() {
               teamId: player.team_id,
               kind,
               minute: at,
-              seconds: at === clock.minute ? clock.seconds : at * 60,
+              seconds,
               ...(kind === "goal" && assistId != null ? { assistId } : {}),
             })
           }
-          onSub={(offId, onId, at) =>
+          onSub={(offId, onId, at, seconds) =>
             run({
               action: "substitute",
               matchId: match.id,
@@ -460,7 +467,7 @@ export function MatchPage() {
               replacementId: onId,
               teamId: sheet.teamId,
               minute: at,
-              seconds: at === clock.minute ? clock.seconds : at * 60,
+              seconds,
             })
           }
         />
@@ -949,6 +956,7 @@ function checkedMinute(value: string) {
 function TeamSheet({
   sheet,
   minuteNow,
+  secondsNow,
   busy,
   error,
   teamName,
@@ -966,6 +974,7 @@ function TeamSheet({
 }: {
   sheet: RecordSheet
   minuteNow: number
+  secondsNow: number
   busy: boolean
   error: string | null
   teamName: string
@@ -978,8 +987,8 @@ function TeamSheet({
   onChange: (sheet: RecordSheet) => void
   onClose: () => void
   onError: (message: string) => void
-  onEvent: (player: Player, kind: "goal" | "yellow" | "red", minute: number, assistId: number | null) => Promise<boolean>
-  onSub: (offId: number, onId: number, minute: number) => Promise<boolean>
+  onEvent: (player: Player, kind: "goal" | "yellow" | "red", minute: number, assistId: number | null, seconds: number) => Promise<boolean>
+  onSub: (offId: number, onId: number, minute: number, seconds: number) => Promise<boolean>
 }) {
   const players = team?.players ?? []
   const byId = new Map(players.map((player) => [player.id, player]))
@@ -1044,7 +1053,8 @@ function TeamSheet({
             className="form"
             onSubmit={async (event) => {
               event.preventDefault()
-              const at = checkedMinute(sheet.minute)
+              const at = sheet.timeEdited ? checkedMinute(sheet.minute) : minuteNow
+              const seconds = sheet.timeEdited ? (at ?? 0) * 60 : secondsNow
               const player = sheet.playerId == null ? undefined : byId.get(sheet.playerId)
               if (!player) {
                 onError("Pick a player")
@@ -1054,7 +1064,7 @@ function TeamSheet({
                 onError("The minute must be from 0 to 150")
                 return
               }
-              const saved = await onEvent(player, sheet.kind, at, sheet.kind === "goal" ? sheet.assistId : null)
+              const saved = await onEvent(player, sheet.kind, at, sheet.kind === "goal" ? sheet.assistId : null, seconds)
               if (saved) onClose()
             }}
           >
@@ -1105,8 +1115,12 @@ function TeamSheet({
               </label>
             ) : null}
             <label>
-              Minute
-              <input inputMode="numeric" value={sheet.minute} onChange={(event) => onChange({ ...sheet, minute: event.target.value })} />
+              Time
+              <input
+                inputMode="numeric"
+                value={sheet.timeEdited ? sheet.minute : formatClock(secondsNow)}
+                onChange={(event) => onChange({ ...sheet, minute: event.target.value, timeEdited: true })}
+              />
             </label>
             <button className="whistle" type="submit" disabled={busy}>
               Save {sheet.kind === "goal" ? "goal" : secondYellow ? "second yellow" : sheet.kind === "yellow" ? "yellow" : "red"}
@@ -1121,7 +1135,8 @@ function TeamSheet({
             className="form"
             onSubmit={async (event) => {
               event.preventDefault()
-              const at = checkedMinute(sheet.minute)
+              const at = sheet.timeEdited ? checkedMinute(sheet.minute) : minuteNow
+              const seconds = sheet.timeEdited ? (at ?? 0) * 60 : secondsNow
               if (sheet.offId == null || sheet.onId == null) {
                 onError("Pick who is coming off and who is coming on")
                 return
@@ -1130,7 +1145,7 @@ function TeamSheet({
                 onError("The minute must be from 0 to 150")
                 return
               }
-              const saved = await onSub(sheet.offId, sheet.onId, at)
+              const saved = await onSub(sheet.offId, sheet.onId, at, seconds)
               if (saved) onClose()
             }}
           >
@@ -1169,8 +1184,12 @@ function TeamSheet({
             </div>
             <p className="muted">A sent-off player cannot be replaced. The side plays short.</p>
             <label>
-              Minute
-              <input inputMode="numeric" value={sheet.minute} onChange={(event) => onChange({ ...sheet, minute: event.target.value })} />
+              Time
+              <input
+                inputMode="numeric"
+                value={sheet.timeEdited ? sheet.minute : formatClock(secondsNow)}
+                onChange={(event) => onChange({ ...sheet, minute: event.target.value, timeEdited: true })}
+              />
             </label>
             <button className="whistle" type="submit" disabled={busy || subsLeft < 1}>
               Substitute
@@ -1510,10 +1529,7 @@ function timelineLabel(kind: string, event: EventRow, names: Map<number, string>
 }
 
 async function fetchMatch(matchId: number) {
-  const list = await loadBoard()
-  for (const tournament of list.tournaments as Array<{ id: number }>) {
-    const detail = (await loadBoard(tournament.id)) as Detail
-    if (detail.matches.some((match) => match.id === matchId)) return detail
-  }
-  throw new Error("That fixture is not on the sheet.")
+  const detail = (await loadBoard(undefined, matchId)) as Detail
+  if (!detail.matches.some((match) => match.id === matchId)) throw new Error("That fixture is not on the sheet.")
+  return detail
 }
