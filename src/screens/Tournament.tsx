@@ -191,7 +191,7 @@ function MatchesPanel({
         const stoppage =
           match.status === "first_half" || match.status === "halftime"
             ? (match.first_added ?? 0)
-            : match.status === "second_half"
+            : match.status === "second_half" || match.status === "finished"
               ? (match.second_added ?? 0)
               : 0
         const clockText = clock ? (stoppage > 0 ? `${clock} +${stoppage}` : clock) : ""
@@ -204,7 +204,7 @@ function MatchesPanel({
           <article key={match.id} className={live ? "match-card is-live" : "match-card"}>
             <div className="match-top">
               <p>{matchLabel(match, board.matches, board.tournament.fixture_type)}</p>
-              {finished ? <span className="status full">Full time</span> : null}
+              {finished ? <span className="status full">Full time{clockText ? ` • ${clockText}` : ""}</span> : null}
               {live ? <span className="status live">Live{clockText ? ` • ${clockText}` : ""}</span> : null}
               {upcoming ? <span className="status up">Upcoming</span> : null}
               {!finished && !live && !upcoming ? (
