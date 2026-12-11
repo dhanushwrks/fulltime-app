@@ -1,5 +1,6 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from "react"
 import { Link, useNavigate, useParams } from "react-router-dom"
+import { ConfirmDialog } from "../components/ConfirmDialog"
 import { Console } from "../components/Console"
 import { TeamBadge } from "../components/TeamBadge"
 import { adminCall, loadBoard } from "../lib/api"
@@ -302,12 +303,16 @@ function TablePanel({ board }: { board: Board }) {
   )
 }
 
+type Confirm = { title: string; body: string; confirmLabel: string; payload: Record<string, unknown> }
+
 function TeamsPanel({ board, onSaved }: { board: Board; onSaved: () => Promise<unknown> }) {
   const { isAdmin } = useSession()
   const [editing, setEditing] = useState<number | null>(null)
+  const [playerEdit, setPlayerEdit] = useState<Player | null>(null)
   const [teamName, setTeamName] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [confirm, setConfirm] = useState<Confirm | null>(null)
 
   async function run(payload: Record<string, unknown>) {
     setBusy(true)
@@ -315,8 +320,11 @@ function TeamsPanel({ board, onSaved }: { board: Board; onSaved: () => Promise<u
     try {
       await adminCall(payload)
       await onSaved()
+      if (payload.action === "updatePlayer") setPlayerEdit(null)
+      return true
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not save")
+      return false
     } finally {
       setBusy(false)
     }
@@ -352,9 +360,14 @@ function TeamsPanel({ board, onSaved }: { board: Board; onSaved: () => Promise<u
                   className="trash-btn"
                   aria-label={`Remove ${team.name}`}
                   disabled={busy}
-                  onClick={() => {
-                    if (window.confirm(`Remove ${team.name} and its players?`)) run({ action: "deleteTeam", teamId: team.id })
-                  }}
+                  onClick={() =>
+                    setConfirm({
+                      title: `Remove ${team.name}?`,
+                      body: "This removes the team and every player on it. This cannot be undone.",
+                      confirmLabel: "Remove team",
+                      payload: { action: "deleteTeam", teamId: team.id },
+                    })
+                  }
                 >
                   <TrashIcon />
                 </button>
@@ -367,19 +380,50 @@ function TeamsPanel({ board, onSaved }: { board: Board; onSaved: () => Promise<u
                 {player.shirt_number != null ? <b>#{player.shirt_number}</b> : null}
                 {player.name}
                 {isAdmin && editing === team.id ? (
-                  <button
-                    type="button"
-                    className="chip-x"
-                    disabled={busy}
-                    aria-label={`Remove ${player.name}`}
-                    onClick={() => run({ action: "deletePlayer", playerId: player.id })}
-                  >
-                    ×
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      className="chip-edit"
+                      disabled={busy}
+                      aria-label={`Edit ${player.name}`}
+                      onClick={() => setPlayerEdit(player)}
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      className="chip-x"
+                      disabled={busy}
+                      aria-label={`Remove ${player.name}`}
+                      onClick={() =>
+                        setConfirm({
+                          title: `Remove ${player.name}?`,
+                          body: `${player.name} will be taken off ${team.name}.`,
+                          confirmLabel: "Remove player",
+                          payload: { action: "deletePlayer", playerId: player.id },
+                        })
+                      }
+                    >
+                      ×
+                    </button>
+                  </>
                 ) : null}
               </span>
             ))}
           </div>
+          {isAdmin && editing === team.id && playerEdit?.team_id === team.id ? (
+            <PlayerForm
+              key={playerEdit.id}
+              busy={busy}
+              initialName={playerEdit.name}
+              initialShirt={playerEdit.shirt_number}
+              submitLabel="Save player"
+              onAdd={(name, shirtNumber) =>
+                run({ action: "updatePlayer", playerId: playerEdit.id, name, shirtNumber })
+              }
+              onCancel={() => setPlayerEdit(null)}
+            />
+          ) : null}
           {isAdmin && editing === team.id ? (
             <PlayerForm busy={busy} onAdd={(name, shirtNumber) => run({ action: "createPlayer", teamId: team.id, name, shirtNumber })} />
           ) : null}
@@ -404,28 +448,64 @@ function TeamsPanel({ board, onSaved }: { board: Board; onSaved: () => Promise<u
           </button>
         </form>
       ) : null}
+      {confirm ? (
+        <ConfirmDialog
+          title={confirm.title}
+          body={confirm.body}
+          confirmLabel={confirm.confirmLabel}
+          busy={busy}
+          onCancel={() => {
+            if (!busy) setConfirm(null)
+          }}
+          onConfirm={async () => {
+            await run(confirm.payload)
+            setConfirm(null)
+          }}
+        />
+      ) : null}
     </div>
   )
 }
 
-function PlayerForm({ busy, onAdd }: { busy: boolean; onAdd: (name: string, shirtNumber: number | null) => void }) {
-  const [name, setName] = useState("")
-  const [shirt, setShirt] = useState("")
+function PlayerForm({
+  busy,
+  onAdd,
+  initialName = "",
+  initialShirt = null,
+  submitLabel = "Add",
+  onCancel,
+}: {
+  busy: boolean
+  onAdd: (name: string, shirtNumber: number | null) => void
+  initialName?: string
+  initialShirt?: number | null
+  submitLabel?: string
+  onCancel?: () => void
+}) {
+  const [name, setName] = useState(initialName)
+  const [shirt, setShirt] = useState(initialShirt == null ? "" : String(initialShirt))
   return (
     <form
       className="form player-add"
       onSubmit={(event) => {
         event.preventDefault()
         onAdd(name, shirt === "" ? null : Number(shirt))
-        setName("")
-        setShirt("")
+        if (submitLabel === "Add") {
+          setName("")
+          setShirt("")
+        }
       }}
     >
       <input placeholder="Player" value={name} required maxLength={60} onChange={(event) => setName(event.target.value)} />
       <input className="shirt" placeholder="#" inputMode="numeric" aria-label="Shirt number" value={shirt} onChange={(event) => setShirt(event.target.value)} />
       <button type="submit" disabled={busy}>
-        Add
+        {submitLabel}
       </button>
+      {onCancel ? (
+        <button type="button" className="secondary" disabled={busy} onClick={onCancel}>
+          Cancel
+        </button>
+      ) : null}
     </form>
   )
 }

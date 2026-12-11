@@ -1,5 +1,6 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from "react"
 import { Link, useNavigate, useParams } from "react-router-dom"
+import { ConfirmDialog } from "../components/ConfirmDialog"
 import { VectorMark } from "../components/VectorMark"
 import { adminCall, loadBoard } from "../lib/api"
 import { useSession } from "../lib/session"
@@ -188,8 +189,10 @@ function DeskPage({ tournamentId }: { tournamentId: number }) {
       } else if (result.locked) setNote("A match has already started, so the sheet was left as it is.")
       else if (Array.isArray(result.fixtures)) setNote(`${result.fixtures.length} fixtures on the sheet.`)
       await refresh()
+      return true
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not save")
+      return false
     } finally {
       setBusy(false)
     }
@@ -350,10 +353,14 @@ function TeamCard({
   team: Team
   limit: number
   busy: boolean
-  onRun: (payload: Record<string, unknown>) => Promise<void>
+  onRun: (payload: Record<string, unknown>) => Promise<boolean>
 }) {
   const [name, setName] = useState("")
   const [shirt, setShirt] = useState("")
+  const [editing, setEditing] = useState<Player | null>(null)
+  const [editName, setEditName] = useState("")
+  const [editShirt, setEditShirt] = useState("")
+  const [confirm, setConfirm] = useState<{ title: string; body: string; confirmLabel: string; payload: Record<string, unknown> } | null>(null)
   const full = team.players.length >= limit
 
   return (
@@ -366,7 +373,19 @@ function TeamCard({
         <span>
           {team.players.length}/{limit}
         </span>
-        <button type="button" className="text" disabled={busy} onClick={() => onRun({ action: "deleteTeam", teamId: team.id })}>
+        <button
+          type="button"
+          className="text"
+          disabled={busy}
+          onClick={() =>
+            setConfirm({
+              title: `Remove ${team.name}?`,
+              body: "This removes the team and every player on it. This cannot be undone.",
+              confirmLabel: "Remove team",
+              payload: { action: "deleteTeam", teamId: team.id },
+            })
+          }
+        >
           Remove
         </button>
       </header>
@@ -380,12 +399,70 @@ function TeamCard({
                 {player.name}
               </span>
             </span>
-            <button type="button" className="text" disabled={busy} onClick={() => onRun({ action: "deletePlayer", playerId: player.id })}>
-              Remove
-            </button>
+            <span className="roster-actions">
+              <button
+                type="button"
+                className="text"
+                disabled={busy}
+                onClick={() => {
+                  setEditing(player)
+                  setEditName(player.name)
+                  setEditShirt(player.shirt_number == null ? "" : String(player.shirt_number))
+                }}
+              >
+                Edit
+              </button>
+              <button
+                type="button"
+                className="text"
+                disabled={busy}
+                onClick={() =>
+                  setConfirm({
+                    title: `Remove ${player.name}?`,
+                    body: `${player.name} will be taken off ${team.name}.`,
+                    confirmLabel: "Remove player",
+                    payload: { action: "deletePlayer", playerId: player.id },
+                  })
+                }
+              >
+                Remove
+              </button>
+            </span>
           </li>
         ))}
       </ul>
+      {editing ? (
+        <form
+          className="form inline"
+          onSubmit={(event) => {
+            event.preventDefault()
+            onRun({
+              action: "updatePlayer",
+              playerId: editing.id,
+              name: editName,
+              shirtNumber: editShirt === "" ? null : Number(editShirt),
+            }).then((saved) => {
+              if (saved) setEditing(null)
+            })
+          }}
+        >
+          <input placeholder="Player" value={editName} required maxLength={60} onChange={(event) => setEditName(event.target.value)} />
+          <input
+            className="shirt"
+            placeholder="#"
+            inputMode="numeric"
+            aria-label="Shirt number"
+            value={editShirt}
+            onChange={(event) => setEditShirt(event.target.value)}
+          />
+          <button type="submit" disabled={busy}>
+            Save
+          </button>
+          <button type="button" className="text" disabled={busy} onClick={() => setEditing(null)}>
+            Cancel
+          </button>
+        </form>
+      ) : null}
       {full ? <p className="muted">Roster is full ({limit}).</p> : null}
       <form
         className="form inline"
@@ -414,6 +491,21 @@ function TeamCard({
           Add
         </button>
       </form>
+      {confirm ? (
+        <ConfirmDialog
+          title={confirm.title}
+          body={confirm.body}
+          confirmLabel={confirm.confirmLabel}
+          busy={busy}
+          onCancel={() => {
+            if (!busy) setConfirm(null)
+          }}
+          onConfirm={async () => {
+            await onRun(confirm.payload)
+            setConfirm(null)
+          }}
+        />
+      ) : null}
     </article>
   )
 }
