@@ -266,9 +266,6 @@ export function MatchPage() {
               onChange={(event) => setExtraDraft(event.target.value)}
             />
           </label>
-          <p className="muted">
-            0 means no extra time. You can change this during the match, including the second half, until extra time starts. Save it before the next whistle.
-          </p>
           <button className="secondary" type="submit" disabled={busy}>
             Save extra time
           </button>
