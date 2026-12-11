@@ -4,10 +4,12 @@ import { VitePWA } from "vite-plugin-pwa"
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "")
-  const url = env.SUPABASE_URL
-  const publishableKey = env.SUPABASE_PUBLISHABLE_KEY
+  const url = env.NEXT_PUBLIC_SUPABASE_URL || env.SUPABASE_URL
+  const publishableKey = env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || env.SUPABASE_PUBLISHABLE_KEY
   if (!url || !publishableKey) {
-    throw new Error("Set SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY before starting the app")
+    throw new Error(
+      "Set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY before starting the app",
+    )
   }
 
   return {
