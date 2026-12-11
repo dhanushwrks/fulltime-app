@@ -199,9 +199,10 @@ export function MatchPage() {
   const stoppage =
     match.status === "first_half" || match.status === "halftime"
       ? (match.first_added ?? 0)
-      : match.status === "second_half"
+      : match.status === "second_half" || match.status === "finished"
         ? (match.second_added ?? 0)
         : 0
+  const showClock = isLive(match.status) || (match.status === "finished" && clock.seconds > 0)
   const whistle = whistleCopy(match.status, clock.label)
 
   return (
@@ -214,7 +215,7 @@ export function MatchPage() {
       <p className={isLive(match.status) ? "phase live" : "phase"}>
         {paused ? `${phaseLabel(match.status)} · paused` : phaseLabel(match.status)}
       </p>
-      {isLive(match.status) ? (
+      {showClock ? (
         <p className={paused ? "clock paused" : "clock"}>
           {paused ? `Paused ${clock.label}` : clock.label}
           {stoppage > 0 ? <span className="stoppage">+{stoppage}</span> : null}
@@ -269,11 +270,11 @@ export function MatchPage() {
           <p className="kicker">Added time</p>
           <p className="muted">
             {promptKind === "first"
-              ? "These minutes are added to the end of the first half. Save them before ending the half."
-              : "These minutes are added to the clock. Save them before ending the match."}
+              ? "The clock keeps running through these minutes. Call half time when the half is over."
+              : "The clock keeps running through these minutes. Call full time when the match is over."}
           </p>
           <label>
-            {promptKind === "first" ? "Minutes to add at the end of the first half" : "Minutes to add to the clock"}
+            Minutes of extra time
             <input
               type="number"
               min={0}
@@ -285,7 +286,7 @@ export function MatchPage() {
             />
           </label>
           <button className="secondary" type="submit" disabled={busy}>
-            {promptKind === "first" ? "Add to the first half" : "Add to the clock"}
+            Continue
           </button>
         </form>
       ) : null}
@@ -293,7 +294,7 @@ export function MatchPage() {
       {isAdmin && !over ? (
         <div className="whistle-block">
           <p className="kicker">Referee's whistle</p>
-          <button className="whistle" type="button" disabled={busy || askAdded} onClick={() => setWhistleOpen(true)}>
+          <button className="whistle" type="button" disabled={busy} onClick={() => setWhistleOpen(true)}>
             {whistleLabel(match.status)}
           </button>
           {openPlay(match.status, null) ? (
@@ -1218,9 +1219,9 @@ function whistleCopy(status: string, label: string) {
       }
     case "first_half":
       return {
-        title: "End the first half?",
+        title: "Call half time?",
         body: `The break starts at ${label}. The second half continues from there.`,
-        confirm: "End first half",
+        confirm: "Call half time",
       }
     case "halftime":
       return {
@@ -1230,9 +1231,9 @@ function whistleCopy(status: string, label: string) {
       }
     case "second_half":
       return {
-        title: "End the match?",
-        body: `Full time at ${label}.`,
-        confirm: "End match",
+        title: "Call full time?",
+        body: `The match ends at ${label}.`,
+        confirm: "Call full time",
       }
     default:
       return { title: "Move the match on?", body: "This blows the next whistle.", confirm: "Whistle" }

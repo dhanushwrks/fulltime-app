@@ -72,6 +72,10 @@ async function whistle(body: Body, db: Db, fail: (message: string, status?: numb
   if (match.status === "first_half") {
     patch.played_seconds = phaseElapsedSeconds(match.phase_started_at, match.paused_at ?? null, Date.now())
   }
+  if (match.status === "second_half") {
+    const banked = bankedSeconds(match) ?? 0
+    patch.played_seconds = banked + phaseElapsedSeconds(match.phase_started_at, match.paused_at ?? null, Date.now())
+  }
   if (match.status === "scheduled") {
     const { starters } = squadSize(tournament?.player_count, tournament?.sub_count)
     const homePlayers = players.filter((player) => player.team_id === match.home_team_id)

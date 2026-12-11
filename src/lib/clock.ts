@@ -9,6 +9,8 @@ export function liveClock(
   now = Date.now(),
   playedSeconds: number | null = null,
 ) {
+  const seconds = clockSeconds(status, phaseStartedAt, halfMinutes, extraMinutes, pausedAt, now, playedSeconds)
+  if (status === "finished") return seconds > 0 ? formatClock(seconds) : null
   if (!isLive(status)) return null
-  return formatClock(clockSeconds(status, phaseStartedAt, halfMinutes, extraMinutes, pausedAt, now, playedSeconds))
+  return formatClock(seconds)
 }

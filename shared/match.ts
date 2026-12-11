@@ -44,17 +44,17 @@ export function whistleLabel(status: string) {
     case "scheduled":
       return "Kick off"
     case "first_half":
-      return "End first half"
+      return "Call half time"
     case "halftime":
       return "Kick off second half"
     case "second_half":
-      return "End match"
+      return "Call full time"
     case "extra_first":
       return "Break"
     case "extra_halftime":
       return "Restart"
     case "extra_second":
-      return "End match"
+      return "Call full time"
     default:
       return ""
   }
@@ -111,6 +111,7 @@ export function clockSeconds(
   const extra = Math.max(0, extraMinutes)
   const banked = playedSeconds == null ? null : Math.max(0, playedSeconds)
   if (status === "halftime") return banked ?? half * 60
+  if (status === "finished") return banked ?? 0
   if (status === "extra_halftime") return (half * 2 + extra) * 60
   if (!PLAYING_PHASES.has(status)) return 0
   const offset = status === "second_half" ? (banked ?? half * 60) : minuteOffset(status, half, extra) * 60
