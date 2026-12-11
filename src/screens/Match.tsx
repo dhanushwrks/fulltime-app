@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type PointerEvent } from "
 import { Link, useParams } from "react-router-dom"
 import { ConfirmDialog } from "../components/ConfirmDialog"
 import { Console } from "../components/Console"
-import { Loader } from "../components/Loader"
+import { Loader, Spinner } from "../components/Loader"
 import { TeamBadge } from "../components/TeamBadge"
 import { VectorMark } from "../components/VectorMark"
 import { adminCall, loadBoard } from "../lib/api"
@@ -305,7 +305,7 @@ export function MatchPage() {
             </button>
           ) : null}
           <button
-            className="ghost wide danger"
+            className="abandon-btn"
             type="button"
             disabled={busy}
             onClick={() => {
@@ -843,8 +843,9 @@ function AbandonDialog({
           <button type="button" className="secondary" disabled={busy} onClick={onCancel}>
             Cancel
           </button>
-          <button type="button" className="go-btn danger-fill" disabled={busy || reason.trim().length < 1} onClick={onConfirm}>
-            Close match
+          <button type="button" className="abandon-btn" disabled={busy || reason.trim().length < 1} onClick={onConfirm}>
+            {busy ? <Spinner /> : null}
+            {busy ? "Closing" : "Close match"}
           </button>
         </div>
       </div>

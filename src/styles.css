@@ -575,6 +575,22 @@ h2.with-mark { display: flex; align-items: center; gap: 8px; text-transform: non
 .whistle-block .kicker { margin-top: 8px; }
 button.ghost.wide { display: flex; width: 100%; margin-top: 8px; justify-content: center; }
 button.danger { color: var(--red); border-color: var(--red); }
+button.abandon-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 48px;
+  margin-top: 18px;
+  padding: 0 16px;
+  border-radius: 16px;
+  border: 1px solid color-mix(in srgb, var(--red) 42%, var(--line));
+  background: var(--error-bg);
+  color: var(--error-ink);
+  font-weight: 700;
+  font-size: 15px;
+}
+button.abandon-btn:disabled { opacity: 0.55; }
 .short { color: var(--live); font-weight: 700; margin: 4px 0 8px; }
 .side-label { margin: 12px 0 6px; color: var(--muted); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; }
 .sheet, .checks { display: grid; gap: 8px; }
@@ -602,8 +618,10 @@ button.danger { color: var(--red); border-color: var(--red); }
 }
 .dialog h2 { margin: 0 0 8px; font-size: 20px; letter-spacing: -0.03em; text-transform: none; }
 .dialog p { margin: 0; color: var(--muted); }
-.dialog-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 16px; }
-.dialog-actions .go-btn, .dialog-actions .secondary { width: 100%; }
+.dialog-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 16px; align-items: stretch; }
+.dialog-actions .go-btn,
+.dialog-actions .secondary,
+.dialog-actions .abandon-btn { width: 100%; min-height: 48px; margin-top: 0; }
 .go-btn.danger-fill { background: #e11d48; color: #fff; }
 .chip-edit { border: 0; background: transparent; color: var(--good); min-height: 24px; padding: 0 4px; font-size: 12px; font-weight: 700; }
 .roster-actions { display: flex; gap: 8px; flex: none; }
