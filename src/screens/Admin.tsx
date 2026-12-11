@@ -415,7 +415,7 @@ function DeskPage({ tournamentId }: { tournamentId: number }) {
       {pendingCsv ? (
         <ConfirmDialog
           title={`Load ${csvCounts.teams} teams and ${csvCounts.players} players?`}
-          body="This adds those teams and players. Generate fixtures when the squads are in."
+          body="This adds those teams and players. Regenerate fixtures from Teams when the squads are in."
           confirmLabel="Load"
           busy={busy}
           danger={false}

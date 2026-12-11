@@ -218,23 +218,26 @@ export function fixturePrompt(
     const started = matches.some((match) => match.status !== "scheduled")
     return {
       ready: teamCount >= 2 && !started,
-      title: "Generate fixtures?",
-      confirm: "Generate fixtures",
+      title: "Regenerate fixtures?",
+      confirm: "Regenerate fixtures",
       body: started
-        ? "A match has already started, so the fixtures stay as they are."
+        ? "The tournament has started, so the fixtures stay as they are."
         : `This replaces every scheduled match with a round robin for ${teamCount} teams.`,
     }
   }
   if (type === "knockout") {
     const rows = matches.filter((match) => !match.stage || match.stage === "knockout")
     if (!rows.length || rows.every((match) => match.status === "scheduled")) {
+      const started = matches.some((match) => match.status !== "scheduled")
       return {
-        ready: knockoutSize(teamCount),
-        title: "Generate the first round?",
-        confirm: "Generate fixtures",
-        body: knockoutSize(teamCount)
-          ? "Teams are paired into the first round. Each later round is built from the winners."
-          : "Knockout needs 2, 4, 8, 16, or 32 teams.",
+        ready: knockoutSize(teamCount) && !started,
+        title: "Regenerate fixtures?",
+        confirm: "Regenerate fixtures",
+        body: started
+          ? "The tournament has started, so the fixtures stay as they are."
+          : knockoutSize(teamCount)
+            ? "This replaces the scheduled matches and pairs the teams into the first round."
+            : "Knockout needs 2, 4, 8, 16, or 32 teams.",
       }
     }
     const round = Math.max(...rows.map((match) => match.round))
@@ -264,13 +267,16 @@ export function fixturePrompt(
   const semis = matches.filter((match) => match.stage === "semi")
   const finals = matches.filter((match) => match.stage === "final")
   if (!pools.length || (pools.every((match) => match.status === "scheduled") && semis.length === 0)) {
+    const started = matches.some((match) => match.status !== "scheduled")
     return {
-      ready: teamCount >= 4,
-      title: "Generate pool fixtures?",
-      confirm: "Generate fixtures",
-      body: teamCount >= 4
-        ? "Teams split into Pool A and Pool B and play each other. The top two from each pool reach the semis."
-        : "Pools need at least 4 teams, split into Pool A and Pool B.",
+      ready: teamCount >= 4 && !started,
+      title: "Regenerate fixtures?",
+      confirm: "Regenerate fixtures",
+      body: started
+        ? "The tournament has started, so the fixtures stay as they are."
+        : teamCount >= 4
+          ? "This replaces the scheduled matches. Teams split into Pool A and Pool B, and the top two from each pool reach the semis."
+          : "Pools need at least 4 teams, split into Pool A and Pool B.",
     }
   }
   if (!semis.length) {
