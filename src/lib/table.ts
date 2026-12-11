@@ -64,7 +64,7 @@ export function standings(teams: TeamName[], matches: PlayedMatch[]): Standing[]
     row.gd = row.gf - row.ga
     row.points = row.won * 3 + row.drawn
   }
-  return [...rows.values()].sort((a, b) => b.points - a.points || b.gd - a.gd || b.gf - a.gf)
+  return [...rows.values()].sort((a, b) => b.points - a.points || b.gd - a.gd || b.gf - a.gf || a.id - b.id)
 }
 
 export type BootRow = {

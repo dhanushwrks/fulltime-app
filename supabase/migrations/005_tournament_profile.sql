@@ -25,6 +25,6 @@ begin
   ) then
     alter table public.tournaments
       add constraint tournaments_fixture_type_known
-      check (fixture_type in ('round_robin', 'knockout'));
+      check (fixture_type in ('round_robin', 'knockout', 'pools'));
   end if;
 end $$;
