@@ -1,0 +1,126 @@
+import { withSupabase } from "@supabase/server"
+import { leaderboards, matchScore } from "../shared/leaderboard.ts"
+import { isLive } from "../shared/match.ts"
+import { toNodeHandler } from "../server/vercel-node.ts"
+
+type TeamRow = {
+  id: number
+  name: string
+  players: Array<{ id: number; name: string; shirt_number: number | null; team_id: number }>
+}
+
+type MatchRow = {
+  id: number
+  tournament_id: number
+  round: number
+  home_team_id: number
+  away_team_id: number
+  status: string
+  started_at: string | null
+  phase_started_at: string | null
+  home: { id: number; name: string } | { id: number; name: string }[] | null
+  away: { id: number; name: string } | { id: number; name: string }[] | null
+}
+
+type EventRow = {
+  id: number
+  match_id: number
+  player_id: number
+  team_id: number
+  kind: string
+  minute: number | null
+}
+
+function one<T>(value: T | T[] | null) {
+  if (Array.isArray(value)) return value[0] ?? null
+  return value
+}
+
+export const board = withSupabase({ auth: "publishable" }, async (req, ctx) => {
+  if (req.method !== "GET") {
+    return Response.json({ message: "Method not allowed" }, { status: 405 })
+  }
+
+  const tournamentId = new URL(req.url).searchParams.get("tournament")
+  if (!tournamentId) {
+    const [{ data: tournaments, error }, { data: matches, error: matchError }] = await Promise.all([
+      ctx.supabase
+        .from("tournaments")
+        .select("id,name,half_minutes,extra_minutes,rounds,created_at")
+        .order("created_at", { ascending: false }),
+      ctx.supabase.from("matches").select("tournament_id,status"),
+    ])
+    if (error || matchError) {
+      return Response.json({ message: error?.message || matchError?.message }, { status: 400 })
+    }
+    const summary = (tournaments ?? []).map((tournament) => {
+      const rows = (matches ?? []).filter((match) => match.tournament_id === tournament.id)
+      return {
+        ...tournament,
+        fixtures: rows.length,
+        live: rows.filter((match) => isLive(match.status)).length,
+      }
+    })
+    return Response.json({ tournaments: summary })
+  }
+
+  const id = Number(tournamentId)
+  if (!Number.isInteger(id)) {
+    return Response.json({ message: "Unknown tournament" }, { status: 404 })
+  }
+
+  const { data: tournament, error } = await ctx.supabase
+    .from("tournaments")
+    .select("id,name,half_minutes,extra_minutes,rounds")
+    .eq("id", id)
+    .maybeSingle()
+  if (error) return Response.json({ message: error.message }, { status: 400 })
+  if (!tournament) return Response.json({ message: "Unknown tournament" }, { status: 404 })
+
+  const { data: teams, error: teamError } = await ctx.supabase
+    .from("teams")
+    .select("id,name,players(id,team_id,name,shirt_number)")
+    .eq("tournament_id", id)
+    .order("id")
+  if (teamError) return Response.json({ message: teamError.message }, { status: 400 })
+
+  const { data: matches, error: matchError } = await ctx.supabase
+    .from("matches")
+    .select(
+      "id,tournament_id,round,home_team_id,away_team_id,status,started_at,phase_started_at,home:teams!matches_home_team_id_fkey(id,name),away:teams!matches_away_team_id_fkey(id,name)",
+    )
+    .eq("tournament_id", id)
+    .order("round")
+    .order("id")
+  if (matchError) return Response.json({ message: matchError.message }, { status: 400 })
+
+  const matchRows = (matches ?? []) as MatchRow[]
+  const matchIds = matchRows.map((match) => match.id)
+  const { data: events, error: eventError } = matchIds.length
+    ? await ctx.supabase
+        .from("match_events")
+        .select("id,match_id,player_id,team_id,kind,minute")
+        .in("match_id", matchIds)
+        .order("id")
+    : { data: [], error: null }
+  if (eventError) return Response.json({ message: eventError.message }, { status: 400 })
+
+  const teamRows = (teams ?? []) as TeamRow[]
+  const eventRows = (events ?? []) as EventRow[]
+  const boardMatches = matchRows.map((match) => ({
+    ...match,
+    home: one(match.home),
+    away: one(match.away),
+    score: matchScore(match, eventRows),
+  }))
+
+  return Response.json({
+    tournament,
+    teams: teamRows,
+    matches: boardMatches,
+    events: eventRows,
+    ...leaderboards(teamRows, eventRows),
+  })
+})
+
+export default toNodeHandler(board)
