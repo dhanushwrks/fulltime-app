@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react"
-import { Link } from "react-router-dom"
+import { Link, Navigate } from "react-router-dom"
+import { Console } from "../components/Console"
 import { loadBoard } from "../lib/api"
+import { useSession } from "../lib/session"
 import { supabase } from "../lib/supabase"
 
 type TournamentCard = {
@@ -12,6 +14,7 @@ type TournamentCard = {
 }
 
 export function HomePage() {
+  const { isAdmin } = useSession()
   const [tournaments, setTournaments] = useState<TournamentCard[]>([])
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
@@ -47,15 +50,25 @@ export function HomePage() {
     }
   }, [])
 
+  if (!loading && !error && tournaments.length === 1) {
+    return <Navigate to={`/t/${tournaments[0].id}`} replace />
+  }
+
   return (
-    <section>
-      <h1>Tournaments</h1>
-      {loading ? <p className="muted">Loading fixtures…</p> : null}
-      {error ? <p className="error">{error}</p> : null}
+    <Console title="Fulltime">
+      {loading ? <p className="muted inset">Loading fixtures…</p> : null}
+      {error ? <p className="error inset">{error}</p> : null}
       {!loading && !error && tournaments.length === 0 ? (
-        <p className="empty">No tournaments yet. An admin can open the desk and add one.</p>
+        <div className="inset">
+          <p className="empty">No tournaments yet. {isAdmin ? "Open the desk and add one." : "An admin can add one."}</p>
+          {isAdmin ? (
+            <Link className="go-btn" to="/admin">
+              Open the desk
+            </Link>
+          ) : null}
+        </div>
       ) : null}
-      <div className="stack">
+      <div className="home-list">
         {tournaments.map((tournament) => (
           <Link key={tournament.id} className="card link-card" to={`/t/${tournament.id}`}>
             <div>
@@ -69,6 +82,6 @@ export function HomePage() {
           </Link>
         ))}
       </div>
-    </section>
+    </Console>
   )
 }

@@ -22,8 +22,8 @@ export default defineConfig(({ mode }) => {
           name: "Fulltime",
           short_name: "Fulltime",
           description: "Live soccer scores and match desk",
-          theme_color: "#10241b",
-          background_color: "#10241b",
+          theme_color: "#0f6b45",
+          background_color: "#eef1f5",
           display: "standalone",
           start_url: "/",
           icons: [
