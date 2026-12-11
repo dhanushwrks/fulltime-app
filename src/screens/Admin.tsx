@@ -1,9 +1,22 @@
-import { useEffect, useState, type FormEvent } from "react"
+import { useEffect, useState, type ChangeEvent, type FormEvent } from "react"
 import { Link, useNavigate, useParams } from "react-router-dom"
 import { adminCall, loadBoard } from "../lib/api"
 import { useSession } from "../lib/session"
 
-type Tournament = { id: number; name: string; half_minutes: number; extra_minutes: number; rounds: number }
+const CSV_TEMPLATE = `team,player,shirt
+North End,Asha Rao,9
+North End,Ben Cole,10
+Harbour,Mia Santos,
+`
+
+type Tournament = {
+  id: number
+  name: string
+  half_minutes: number
+  rounds: number
+  player_count: number
+  sub_count: number
+}
 type Player = { id: number; name: string; shirt_number: number | null }
 type Team = { id: number; name: string; players: Player[] }
 type Desk = {
@@ -45,11 +58,13 @@ function CreateTournament() {
   const navigate = useNavigate()
   const [name, setName] = useState("")
   const [halfMinutes, setHalfMinutes] = useState(45)
-  const [extraMinutes, setExtraMinutes] = useState(0)
   const [rounds, setRounds] = useState(1)
+  const [playerCount, setPlayerCount] = useState(11)
+  const [subCount, setSubCount] = useState(7)
   const [list, setList] = useState<Array<{ id: number; name: string }>>([])
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const roster = playerCount + subCount
 
   useEffect(() => {
     loadBoard()
@@ -66,8 +81,9 @@ function CreateTournament() {
         action: "createTournament",
         name,
         halfMinutes,
-        extraMinutes,
         rounds,
+        playerCount,
+        subCount,
       })
       navigate(`/admin/t/${body.tournament.id}`)
     } catch (reason) {
@@ -84,21 +100,29 @@ function CreateTournament() {
           Tournament
           <input value={name} required maxLength={80} onChange={(event) => setName(event.target.value)} />
         </label>
-        <div className="split">
+        <div className="pair">
           <label>
             Half (min)
-            <input type="number" min={1} max={45} value={halfMinutes} onChange={(event) => setHalfMinutes(Number(event.target.value))} />
-          </label>
-          <label>
-            Extra (min)
-            <input type="number" min={0} max={30} value={extraMinutes} onChange={(event) => setExtraMinutes(Number(event.target.value))} />
+            <input type="number" min={1} max={45} step={1} value={halfMinutes} onChange={(event) => setHalfMinutes(Number(event.target.value))} />
           </label>
           <label>
             Rounds
-            <input type="number" min={1} max={8} value={rounds} onChange={(event) => setRounds(Number(event.target.value))} />
+            <input type="number" min={1} max={8} step={1} value={rounds} onChange={(event) => setRounds(Number(event.target.value))} />
           </label>
         </div>
-        <p className="muted">Rounds is how many times every team plays each other. Fixtures are built from the teams.</p>
+        <div className="pair">
+          <label>
+            Starters
+            <input type="number" min={1} max={11} step={1} value={playerCount} onChange={(event) => setPlayerCount(Number(event.target.value))} />
+          </label>
+          <label>
+            Subs
+            <input type="number" min={0} max={12} step={1} value={subCount} onChange={(event) => setSubCount(Number(event.target.value))} />
+          </label>
+        </div>
+        <p className="muted">
+          Rounds is how many times every team plays each other. Each team can list {roster} players ({playerCount} starting and {subCount} subs). Extra time is set on each match. 0 means none.
+        </p>
         {error ? <p className="error">{error}</p> : null}
         <button className="whistle" type="submit" disabled={busy}>
           Create
@@ -119,8 +143,9 @@ function CreateTournament() {
 function DeskPage({ tournamentId }: { tournamentId: number }) {
   const [desk, setDesk] = useState<Desk | null>(null)
   const [halfMinutes, setHalfMinutes] = useState(45)
-  const [extraMinutes, setExtraMinutes] = useState(0)
   const [rounds, setRounds] = useState(1)
+  const [playerCount, setPlayerCount] = useState(11)
+  const [subCount, setSubCount] = useState(7)
   const [teamName, setTeamName] = useState("")
   const [error, setError] = useState<string | null>(null)
   const [note, setNote] = useState<string | null>(null)
@@ -130,8 +155,9 @@ function DeskPage({ tournamentId }: { tournamentId: number }) {
     const body = (await loadBoard(tournamentId)) as Desk
     setDesk(body)
     setHalfMinutes(body.tournament.half_minutes)
-    setExtraMinutes(body.tournament.extra_minutes)
     setRounds(body.tournament.rounds)
+    setPlayerCount(body.tournament.player_count)
+    setSubCount(body.tournament.sub_count)
   }
 
   useEffect(() => {
@@ -144,7 +170,11 @@ function DeskPage({ tournamentId }: { tournamentId: number }) {
     setNote(null)
     try {
       const result = await adminCall(payload)
-      if (result.locked) setNote("A match has already started, so the sheet was left as it is.")
+      if (typeof result.players === "number") {
+        const teams = typeof result.teams === "number" ? result.teams : 0
+        const imported = `Imported ${result.players} player${result.players === 1 ? "" : "s"} on ${teams} team${teams === 1 ? "" : "s"}.`
+        setNote(result.locked ? `${imported} A match has already started, so the sheet was left as it is.` : imported)
+      } else if (result.locked) setNote("A match has already started, so the sheet was left as it is.")
       else if (Array.isArray(result.fixtures)) setNote(`${result.fixtures.length} fixtures on the sheet.`)
       await refresh()
     } catch (reason) {
@@ -154,7 +184,34 @@ function DeskPage({ tournamentId }: { tournamentId: number }) {
     }
   }
 
+  async function onImport(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    event.target.value = ""
+    if (!file) return
+    let csv = ""
+    try {
+      csv = await file.text()
+    } catch {
+      setError("Could not read that file")
+      return
+    }
+    await run({ action: "importTeams", tournamentId, csv })
+  }
+
+  function downloadTemplate() {
+    const blob = new Blob([CSV_TEMPLATE], { type: "text/csv" })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement("a")
+    link.href = url
+    link.download = "fulltime-teams.csv"
+    link.click()
+    URL.revokeObjectURL(url)
+  }
+
+  if (error && !desk) return <p className="error">{error}</p>
   if (!desk) return <p className="muted">Opening the desk…</p>
+
+  const limit = desk.tournament.player_count + desk.tournament.sub_count
 
   return (
     <section>
@@ -163,29 +220,38 @@ function DeskPage({ tournamentId }: { tournamentId: number }) {
         <Link to={`/t/${desk.tournament.id}`}>Viewer sheet</Link>
       </p>
       <h1>{desk.tournament.name}</h1>
+      <p className="muted">
+        Roster limit {limit} ({desk.tournament.player_count} starting + {desk.tournament.sub_count} subs). Extra time is set on the match.
+      </p>
       <form
         className="form"
         onSubmit={(event) => {
           event.preventDefault()
-          run({ action: "updateTournament", tournamentId, halfMinutes, extraMinutes, rounds })
+          run({ action: "updateTournament", tournamentId, halfMinutes, rounds, playerCount, subCount })
         }}
       >
-        <div className="split">
+        <div className="pair">
           <label>
             Half
-            <input type="number" min={1} max={45} value={halfMinutes} onChange={(event) => setHalfMinutes(Number(event.target.value))} />
-          </label>
-          <label>
-            Extra
-            <input type="number" min={0} max={30} value={extraMinutes} onChange={(event) => setExtraMinutes(Number(event.target.value))} />
+            <input type="number" min={1} max={45} step={1} value={halfMinutes} onChange={(event) => setHalfMinutes(Number(event.target.value))} />
           </label>
           <label>
             Rounds
-            <input type="number" min={1} max={8} value={rounds} onChange={(event) => setRounds(Number(event.target.value))} />
+            <input type="number" min={1} max={8} step={1} value={rounds} onChange={(event) => setRounds(Number(event.target.value))} />
+          </label>
+        </div>
+        <div className="pair">
+          <label>
+            Starters
+            <input type="number" min={1} max={11} step={1} value={playerCount} onChange={(event) => setPlayerCount(Number(event.target.value))} />
+          </label>
+          <label>
+            Subs
+            <input type="number" min={0} max={12} step={1} value={subCount} onChange={(event) => setSubCount(Number(event.target.value))} />
           </label>
         </div>
         <button className="whistle" type="submit" disabled={busy}>
-          Save rounds
+          Save
         </button>
       </form>
       {note ? <p className="ok">{note}</p> : null}
@@ -212,8 +278,24 @@ function DeskPage({ tournamentId }: { tournamentId: number }) {
           Add
         </button>
       </form>
+
+      <h2>Import CSV</h2>
+      <div className="form">
+        <p className="muted">
+          One file can hold many teams. The header row is required. The same team name groups those players onto one team. Shirt is optional, from 1 to 99, and unique on that team. A team that would pass the roster limit is rejected.
+        </p>
+        <pre className="csv">{CSV_TEMPLATE}</pre>
+        <button type="button" className="secondary" onClick={downloadTemplate}>
+          Download template
+        </button>
+        <label>
+          CSV file
+          <input type="file" accept=".csv,text/csv" disabled={busy} onChange={onImport} />
+        </label>
+      </div>
+
       {desk.teams.map((team) => (
-        <TeamCard key={team.id} team={team} busy={busy} onRun={run} />
+        <TeamCard key={team.id} team={team} limit={limit} busy={busy} onRun={run} />
       ))}
 
       <h2>Sheet</h2>
@@ -234,20 +316,26 @@ function DeskPage({ tournamentId }: { tournamentId: number }) {
 
 function TeamCard({
   team,
+  limit,
   busy,
   onRun,
 }: {
   team: Team
+  limit: number
   busy: boolean
   onRun: (payload: Record<string, unknown>) => Promise<void>
 }) {
   const [name, setName] = useState("")
   const [shirt, setShirt] = useState("")
+  const full = team.players.length >= limit
 
   return (
     <article className="card">
       <header>
         <strong>{team.name}</strong>
+        <span>
+          {team.players.length}/{limit}
+        </span>
         <button type="button" className="text" disabled={busy} onClick={() => onRun({ action: "deleteTeam", teamId: team.id })}>
           Remove
         </button>
@@ -265,10 +353,12 @@ function TeamCard({
           </li>
         ))}
       </ul>
+      {full ? <p className="muted">Roster is full ({limit}).</p> : null}
       <form
         className="form inline"
         onSubmit={(event) => {
           event.preventDefault()
+          if (full) return
           onRun({
             action: "createPlayer",
             teamId: team.id,
@@ -287,7 +377,7 @@ function TeamCard({
           value={shirt}
           onChange={(event) => setShirt(event.target.value)}
         />
-        <button type="submit" disabled={busy}>
+        <button type="submit" disabled={busy || full}>
           Add
         </button>
       </form>

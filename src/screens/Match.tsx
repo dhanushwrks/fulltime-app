@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react"
+import { useEffect, useState, type FormEvent } from "react"
 import { Link, useParams } from "react-router-dom"
 import { adminCall, loadBoard } from "../lib/api"
 import { useSession } from "../lib/session"
 import { supabase } from "../lib/supabase"
-import { phaseLabel, whistleLabel } from "../../shared/match"
+import { canEditExtra, phaseLabel, whistleLabel } from "../../shared/match"
 
 type Player = { id: number; name: string; shirt_number: number | null; team_id: number }
 type Team = { id: number; name: string; players: Player[] }
@@ -11,6 +11,7 @@ type MatchRow = {
   id: number
   round: number
   status: string
+  extra_minutes: number
   home_team_id: number
   away_team_id: number
   home: { name: string } | null
@@ -26,7 +27,7 @@ type EventRow = {
   minute: number | null
 }
 type Detail = {
-  tournament: { id: number; name: string; extra_minutes: number }
+  tournament: { id: number; name: string }
   teams: Team[]
   matches: MatchRow[]
   events: EventRow[]
@@ -39,6 +40,8 @@ export function MatchPage() {
   const [detail, setDetail] = useState<Detail | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [extraDraft, setExtraDraft] = useState("0")
+  const match = detail?.matches.find((row) => row.id === matchId)
 
   useEffect(() => {
     let stop = false
@@ -67,6 +70,11 @@ export function MatchPage() {
     }
   }, [matchId])
 
+  useEffect(() => {
+    if (!match) return
+    setExtraDraft(String(match.extra_minutes ?? 0))
+  }, [match?.id, match?.extra_minutes])
+
   async function run(payload: Record<string, unknown>) {
     setBusy(true)
     setError(null)
@@ -81,14 +89,26 @@ export function MatchPage() {
     }
   }
 
+  function saveExtra(event: FormEvent) {
+    event.preventDefault()
+    const extraMinutes = Number(extraDraft)
+    if (!Number.isInteger(extraMinutes) || extraMinutes < 0 || extraMinutes > 30) {
+      setError("Extra time must be 0–30 minutes")
+      return
+    }
+    run({ action: "setMatchExtra", matchId, extraMinutes })
+  }
+
   if (error && !detail) return <p className="error">{error}</p>
-  if (!detail) return <p className="muted">Loading match…</p>
-  const match = detail.matches.find((row) => row.id === matchId)
-  if (!match) return <p className="error">That fixture is not on the sheet.</p>
+  if (!detail || !match) {
+    if (detail && !match) return <p className="error">That fixture is not on the sheet.</p>
+    return <p className="muted">Loading match…</p>
+  }
   const events = detail.events.filter((event) => event.match_id === match.id)
   const home = detail.teams.find((team) => team.id === match.home_team_id)
   const away = detail.teams.find((team) => team.id === match.away_team_id)
   const names = new Map(detail.teams.flatMap((team) => team.players.map((player) => [player.id, player.name])))
+  const editingExtra = isAdmin && canEditExtra(match.status)
 
   return (
     <section>
@@ -109,6 +129,31 @@ export function MatchPage() {
       </div>
       {error ? <p className="error">{error}</p> : null}
 
+      {editingExtra ? (
+        <form className="form" onSubmit={saveExtra}>
+          <label>
+            Extra time (min)
+            <input
+              type="number"
+              min={0}
+              max={30}
+              step={1}
+              inputMode="numeric"
+              value={extraDraft}
+              onChange={(event) => setExtraDraft(event.target.value)}
+            />
+          </label>
+          <p className="muted">
+            0 means no extra time. You can change this during the match, including the second half, until extra time starts. Save it before the next whistle.
+          </p>
+          <button className="secondary" type="submit" disabled={busy}>
+            Save extra time
+          </button>
+        </form>
+      ) : match.extra_minutes > 0 ? (
+        <p className="muted">Extra time {match.extra_minutes} min</p>
+      ) : null}
+
       {isAdmin && match.status !== "finished" ? (
         <button
           className="whistle"
@@ -116,7 +161,7 @@ export function MatchPage() {
           disabled={busy}
           onClick={() => run({ action: "whistle", matchId: match.id })}
         >
-          {whistleLabel(match.status, detail.tournament.extra_minutes)}
+          {whistleLabel(match.status, match.extra_minutes)}
         </button>
       ) : null}
 
