@@ -1,4 +1,5 @@
 -- Optional assist on a goal. The scorer stays required. The assist can be empty.
+-- Safe to re-run.
 
 alter table public.match_events
   add column if not exists assist_player_id bigint;
