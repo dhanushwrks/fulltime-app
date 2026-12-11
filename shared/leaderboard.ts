@@ -50,9 +50,13 @@ export function leaderboards(teams: TeamLike[], events: EventLike[]) {
       const row = scorers.get(event.player_id)
       if (row) row.goals += 1
     }
-    if (event.kind === "yellow" || event.kind === "red") {
+    if (event.kind === "yellow") {
       const row = cards.get(event.player_id)
-      if (row) row[event.kind] += 1
+      if (row) row.yellow += 1
+    }
+    if (event.kind === "red" || event.kind === "second_yellow") {
+      const row = cards.get(event.player_id)
+      if (row) row.red += 1
     }
   }
 

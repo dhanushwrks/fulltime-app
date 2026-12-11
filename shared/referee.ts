@@ -1,0 +1,394 @@
+import {
+  eventMinute,
+  nextPhase,
+  PLAYING_PHASES,
+  refuseCard,
+  refuseSub,
+  squadSize,
+  startingIds,
+  storedCardKind,
+  type DeskEvent,
+} from "./match.js"
+
+type Db = {
+  from: (table: string) => any
+}
+
+type Body = {
+  action?: string
+  matchId?: number
+  teamId?: number
+  playerId?: number
+  replacementId?: number
+  minute?: number
+  playerIds?: number[]
+  kind?: string
+}
+
+const ACTIONS = new Set(["whistle", "pause", "resume", "abandon", "setLineup", "recordEvent", "substitute"])
+
+export async function refereeAction(
+  body: Body,
+  db: Db,
+  fail: (message: string, status?: number) => Response,
+) {
+  if (!body.action || !ACTIONS.has(body.action)) return null
+  if (body.action === "whistle") return whistle(body, db, fail)
+  if (body.action === "pause") return pause(body, db, fail)
+  if (body.action === "resume") return resume(body, db, fail)
+  if (body.action === "abandon") return abandon(body, db, fail)
+  if (body.action === "setLineup") return setLineup(body, db, fail)
+  if (body.action === "recordEvent") return recordEvent(body, db, fail)
+  return substitute(body, db, fail)
+}
+
+function bad(desk: { error?: string | null }, fail: (message: string, status?: number) => Response) {
+  const message = desk.error || "Could not load the match"
+  return fail(message, message === "Unknown match" ? 404 : 400)
+}
+
+async function whistle(body: Body, db: Db, fail: (message: string, status?: number) => Response) {
+  const matchId = whole(body.matchId, 1, 1_000_000_000)
+  if (matchId == null) return fail("Unknown match")
+  const desk = await loadDesk(db, matchId)
+  if ("error" in desk) return bad(desk, fail)
+  const { match, tournament, players } = desk
+  if (match.status === "abandoned") return fail("This match is abandoned")
+  if (match.status === "finished") return fail("This match is already over")
+  const extra = extraMinutesOf(match, tournament)
+  if ("error" in extra) return fail(extra.error)
+  const status = nextPhase(match.status, extra.minutes)
+  if (!status) return fail("This match is already over")
+  const now = new Date().toISOString()
+  const patch: Record<string, unknown> = {
+    status,
+    started_at: match.started_at ?? now,
+    phase_started_at: now,
+    paused_at: null,
+  }
+  if (match.status === "scheduled") {
+    const { starters } = squadSize(tournament?.player_count, tournament?.sub_count)
+    const homePlayers = players.filter((player) => player.team_id === match.home_team_id)
+    const awayPlayers = players.filter((player) => player.team_id === match.away_team_id)
+    if (!idList(match.home_xi)) patch.home_xi = startingIds(homePlayers, starters, null)
+    if (!idList(match.away_xi)) patch.away_xi = startingIds(awayPlayers, starters, null)
+  }
+  const updateError = await updateRow(db, "matches", matchId, patch)
+  if (updateError) return fail(updateError)
+  return Response.json({ status })
+}
+
+async function pause(body: Body, db: Db, fail: (message: string, status?: number) => Response) {
+  const matchId = whole(body.matchId, 1, 1_000_000_000)
+  if (matchId == null) return fail("Unknown match")
+  const desk = await loadDesk(db, matchId)
+  if ("error" in desk) return bad(desk, fail)
+  const { match } = desk
+  if (match.status === "abandoned") return fail("This match is abandoned")
+  if (!PLAYING_PHASES.has(match.status)) return fail("Pause the clock during open play")
+  if (match.paused_at) return fail("The clock is already paused")
+  const updateError = await updateRow(db, "matches", matchId, { paused_at: new Date().toISOString() })
+  if (updateError) return fail(updateError)
+  return Response.json({ paused: true })
+}
+
+async function resume(body: Body, db: Db, fail: (message: string, status?: number) => Response) {
+  const matchId = whole(body.matchId, 1, 1_000_000_000)
+  if (matchId == null) return fail("Unknown match")
+  const desk = await loadDesk(db, matchId)
+  if ("error" in desk) return bad(desk, fail)
+  const { match } = desk
+  if (!match.paused_at) return fail("The clock is already running")
+  const started = match.phase_started_at ? Date.parse(match.phase_started_at) : Number.NaN
+  const paused = Date.parse(match.paused_at)
+  const shift = Number.isFinite(started) && Number.isFinite(paused) ? Math.max(0, Date.now() - paused) : 0
+  const phaseStartedAt = Number.isFinite(started) ? new Date(started + shift).toISOString() : new Date().toISOString()
+  const updateError = await updateRow(db, "matches", matchId, { paused_at: null, phase_started_at: phaseStartedAt })
+  if (updateError) return fail(updateError)
+  return Response.json({ paused: false })
+}
+
+async function abandon(body: Body, db: Db, fail: (message: string, status?: number) => Response) {
+  const matchId = whole(body.matchId, 1, 1_000_000_000)
+  if (matchId == null) return fail("Unknown match")
+  const desk = await loadDesk(db, matchId)
+  if ("error" in desk) return bad(desk, fail)
+  const { match } = desk
+  if (match.status === "finished") return fail("This match is already over")
+  if (match.status === "abandoned") return fail("This match is already abandoned")
+  const updateError = await updateRow(db, "matches", matchId, { status: "abandoned", paused_at: null })
+  if (updateError) return fail(updateError)
+  return Response.json({ status: "abandoned" })
+}
+
+async function setLineup(body: Body, db: Db, fail: (message: string, status?: number) => Response) {
+  const matchId = whole(body.matchId, 1, 1_000_000_000)
+  const teamId = whole(body.teamId, 1, 1_000_000_000)
+  if (matchId == null || teamId == null || !Array.isArray(body.playerIds)) return fail("Name the starting players")
+  const ids: number[] = []
+  for (const value of body.playerIds) {
+    const id = whole(value, 1, 1_000_000_000)
+    if (id == null || ids.includes(id)) return fail("Check the starting players")
+    ids.push(id)
+  }
+  if (ids.length < 1 || ids.length > 11) return fail("Name between 1 and 11 starters")
+  const desk = await loadDesk(db, matchId)
+  if ("error" in desk) return bad(desk, fail)
+  const { match, tournament, players } = desk
+  if (match.status !== "scheduled") return fail("Name the side before kick-off")
+  if (teamId !== match.home_team_id && teamId !== match.away_team_id) return fail("That team is not in this match")
+  const side = players.filter((player) => player.team_id === teamId)
+  const known = new Set(side.map((player) => player.id))
+  if (ids.some((id) => !known.has(id))) return fail("Those players are not on this team")
+  const { starters } = squadSize(tournament?.player_count, tournament?.sub_count)
+  if (ids.length > starters) return fail(`This tournament starts ${starters} players`)
+  const column = teamId === match.home_team_id ? "home_xi" : "away_xi"
+  const updateError = await updateRow(db, "matches", matchId, { [column]: ids })
+  if (updateError) return fail(updateError)
+  return Response.json({ [column]: ids })
+}
+
+async function recordEvent(body: Body, db: Db, fail: (message: string, status?: number) => Response) {
+  const matchId = whole(body.matchId, 1, 1_000_000_000)
+  const playerId = whole(body.playerId, 1, 1_000_000_000)
+  const teamId = whole(body.teamId, 1, 1_000_000_000)
+  if (matchId == null || playerId == null || teamId == null) return fail("Pick a player")
+  if (body.kind !== "goal" && body.kind !== "yellow" && body.kind !== "red") return fail("Unknown event")
+  const desk = await loadDesk(db, matchId)
+  if ("error" in desk) return bad(desk, fail)
+  const { match, tournament, events, players } = desk
+  if (teamId !== match.home_team_id && teamId !== match.away_team_id) return fail("That team is not in this match")
+  const side = players.filter((player) => player.team_id === teamId)
+  if (!side.some((player) => player.id === playerId)) return fail("That player is not on this team")
+  const extra = extraMinutesOf(match, tournament)
+  if ("error" in extra) return fail(extra.error)
+  const limits = squadSize(tournament?.player_count, tournament?.sub_count)
+  const named = idList(teamId === match.home_team_id ? match.home_xi : match.away_xi)
+  const blocked = refuseCard({
+    status: match.status,
+    pausedAt: match.paused_at ?? null,
+    playerId,
+    players: side,
+    events,
+    teamId,
+    starterLimit: limits.starters,
+    named,
+  })
+  if (blocked) return fail(blocked)
+  const clock = eventMinute(
+    match.status,
+    match.phase_started_at ?? null,
+    tournament?.half_minutes ?? 45,
+    extra.minutes,
+    Date.now(),
+    match.paused_at ?? null,
+  )
+  const minute = confirmedMinute(body.minute, clock)
+  if (minute == null) return fail("The minute must be from 0 to 150")
+  const kind = storedCardKind(body.kind, playerId, events)
+  const { data, error } = await db
+    .from("match_events")
+    .insert({ match_id: matchId, player_id: playerId, team_id: teamId, kind, minute })
+    .select("id,kind,minute")
+    .single()
+  if (error) return fail(error.message)
+  return Response.json({ event: data })
+}
+
+async function substitute(body: Body, db: Db, fail: (message: string, status?: number) => Response) {
+  const matchId = whole(body.matchId, 1, 1_000_000_000)
+  const playerId = whole(body.playerId, 1, 1_000_000_000)
+  const replacementId = whole(body.replacementId, 1, 1_000_000_000)
+  const teamId = whole(body.teamId, 1, 1_000_000_000)
+  if (matchId == null || playerId == null || replacementId == null || teamId == null) {
+    return fail("Pick the player coming off and the substitute")
+  }
+  const desk = await loadDesk(db, matchId)
+  if ("error" in desk) return bad(desk, fail)
+  const { match, tournament, events, players } = desk
+  if (teamId !== match.home_team_id && teamId !== match.away_team_id) return fail("That team is not in this match")
+  const side = players.filter((player) => player.team_id === teamId)
+  if (!side.some((player) => player.id === playerId) || !side.some((player) => player.id === replacementId)) {
+    return fail("That player is not on this team")
+  }
+  const extra = extraMinutesOf(match, tournament)
+  if ("error" in extra) return fail(extra.error)
+  const limits = squadSize(tournament?.player_count, tournament?.sub_count)
+  const named = idList(teamId === match.home_team_id ? match.home_xi : match.away_xi)
+  const blocked = refuseSub({
+    status: match.status,
+    pausedAt: match.paused_at ?? null,
+    offId: playerId,
+    onId: replacementId,
+    players: side,
+    events,
+    teamId,
+    starterLimit: limits.starters,
+    subLimit: limits.subs,
+    named,
+  })
+  if (blocked) return fail(blocked)
+  const clock = eventMinute(
+    match.status,
+    match.phase_started_at ?? null,
+    tournament?.half_minutes ?? 45,
+    extra.minutes,
+    Date.now(),
+    match.paused_at ?? null,
+  )
+  const minute = confirmedMinute(body.minute, clock)
+  if (minute == null) return fail("The minute must be from 0 to 150")
+  const { data, error } = await db
+    .from("match_events")
+    .insert({
+      match_id: matchId,
+      player_id: playerId,
+      replacement_player_id: replacementId,
+      team_id: teamId,
+      kind: "substitution",
+      minute,
+    })
+    .select("id,kind,minute,player_id,replacement_player_id")
+    .single()
+  if (error) return fail(error.message)
+  return Response.json({ event: data })
+}
+
+function missingColumn(message: string) {
+  const cached = message.match(/Could not find the '([^']+)' column/i)
+  if (cached) return cached[1]
+  const pg = message.match(/column (?:[\w"]+\.)?"?([a-z_][a-z0-9_]*)"? does not exist/i)
+  return pg?.[1] ?? null
+}
+
+async function readOne(
+  db: Db,
+  table: string,
+  required: string[],
+  optional: string[],
+  apply: (query: any) => PromiseLike<{ data: any; error: { message: string } | null }>,
+) {
+  const left = [...optional]
+  for (;;) {
+    const result = await apply(db.from(table).select([...required, ...left].join(",")))
+    if (!result.error) return { data: result.data, error: null as string | null }
+    const missing = missingColumn(result.error.message)
+    const index = missing ? left.indexOf(missing) : -1
+    if (index === -1) return { data: null, error: result.error.message }
+    left.splice(index, 1)
+  }
+}
+
+function idList(value: unknown) {
+  if (!Array.isArray(value)) return null
+  const ids: number[] = []
+  for (const item of value) {
+    const id = typeof item === "number" ? item : typeof item === "string" ? Number(item) : Number.NaN
+    if (!Number.isInteger(id) || ids.includes(id)) continue
+    ids.push(id)
+  }
+  return ids.length ? ids : null
+}
+
+function whole(value: unknown, min: number, max: number) {
+  if (typeof value !== "number" || !Number.isInteger(value)) return null
+  if (value < min || value > max) return null
+  return value
+}
+
+function confirmedMinute(value: unknown, clock: number) {
+  if (value == null) return clock
+  return whole(value, 0, 150)
+}
+
+async function updateRow(db: Db, table: string, id: number, patch: Record<string, unknown>) {
+  const next = { ...patch }
+  let lastError = "Could not save"
+  for (;;) {
+    if (Object.keys(next).length === 0) return lastError
+    const { error } = await db.from(table).update(next).eq("id", id)
+    if (!error) return null
+    lastError = error.message as string
+    const missing = missingColumn(lastError)
+    if (!missing || !Object.prototype.hasOwnProperty.call(next, missing)) return lastError
+    delete next[missing]
+  }
+}
+
+type RefMatch = {
+  status: string
+  started_at: string | null
+  phase_started_at: string | null
+  home_team_id: number
+  away_team_id: number
+  tournament_id: number
+  paused_at?: string | null
+  extra_minutes?: number | null
+  home_xi?: unknown
+  away_xi?: unknown
+}
+
+type RefTournament = {
+  half_minutes?: number
+  extra_minutes?: number
+  player_count?: number | null
+  sub_count?: number | null
+}
+
+type RefPlayer = { id: number; team_id: number; shirt_number: number | null }
+
+async function loadDesk(
+  db: Db,
+  matchId: number,
+): Promise<{ error: string } | { match: RefMatch; tournament: RefTournament | null; events: DeskEvent[]; players: RefPlayer[] }> {
+  const matchResult = await readOne(
+    db,
+    "matches",
+    ["id", "status", "started_at", "phase_started_at", "home_team_id", "away_team_id", "tournament_id"],
+    ["paused_at", "extra_minutes", "home_xi", "away_xi"],
+    (query) => query.eq("id", matchId).maybeSingle(),
+  )
+  if (matchResult.error) return { error: matchResult.error }
+  const match = matchResult.data as RefMatch | null
+  if (!match) return { error: "Unknown match" }
+  const tournamentResult = await readOne(
+    db,
+    "tournaments",
+    ["id", "half_minutes", "extra_minutes"],
+    ["player_count", "sub_count"],
+    (query) => query.eq("id", match.tournament_id).maybeSingle(),
+  )
+  if (tournamentResult.error) return { error: tournamentResult.error }
+  const eventsResult = await readOne(
+    db,
+    "match_events",
+    ["id", "player_id", "team_id", "kind", "minute"],
+    ["replacement_player_id"],
+    (query) => query.eq("match_id", matchId).order("id"),
+  )
+  if (eventsResult.error) return { error: eventsResult.error }
+  const { data: players, error: playerError } = await db
+    .from("players")
+    .select("id,team_id,name,shirt_number")
+    .in("team_id", [match.home_team_id, match.away_team_id])
+  if (playerError) return { error: playerError.message as string }
+  return {
+    match,
+    tournament: tournamentResult.data as RefTournament | null,
+    events: (eventsResult.data ?? []) as DeskEvent[],
+    players: (players ?? []) as Array<{ id: number; team_id: number; shirt_number: number | null }>,
+  }
+}
+
+function extraMinutesOf(
+  match: { extra_minutes?: unknown },
+  tournament: { extra_minutes?: number } | null,
+): { minutes: number } | { error: string } {
+  if (Object.prototype.hasOwnProperty.call(match, "extra_minutes")) {
+    if (typeof match.extra_minutes !== "number") {
+      return { error: "Extra time is missing on this match. Run the latest SQL migration in the Supabase SQL editor." }
+    }
+    return { minutes: match.extra_minutes }
+  }
+  return { minutes: tournament?.extra_minutes ?? 0 }
+}
