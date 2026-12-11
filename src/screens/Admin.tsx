@@ -2,6 +2,7 @@ import { useEffect, useState, type ChangeEvent, type FormEvent } from "react"
 import { Link, useNavigate, useParams } from "react-router-dom"
 import { ConfirmDialog } from "../components/ConfirmDialog"
 import { VectorMark } from "../components/VectorMark"
+import { parseRosterCsv, uniqueTeamNames } from "../../shared/csv"
 import { adminCall, loadBoard } from "../lib/api"
 import { useSession } from "../lib/session"
 
@@ -162,6 +163,9 @@ function DeskPage({ tournamentId }: { tournamentId: number }) {
   const [error, setError] = useState<string | null>(null)
   const [note, setNote] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [pendingCsv, setPendingCsv] = useState<string | null>(null)
+  const [csvCounts, setCsvCounts] = useState({ teams: 0, players: 0 })
+  const [generateOpen, setGenerateOpen] = useState(false)
 
   async function refresh() {
     const body = (await loadBoard(tournamentId)) as Desk
@@ -202,6 +206,8 @@ function DeskPage({ tournamentId }: { tournamentId: number }) {
     const file = event.target.files?.[0]
     event.target.value = ""
     if (!file) return
+    setError(null)
+    setNote(null)
     let csv = ""
     try {
       csv = await file.text()
@@ -209,7 +215,23 @@ function DeskPage({ tournamentId }: { tournamentId: number }) {
       setError("Could not read that file")
       return
     }
-    await run({ action: "importTeams", tournamentId, csv })
+    const parsed = parseRosterCsv(csv)
+    if ("error" in parsed) {
+      setError(parsed.error)
+      return
+    }
+    const named = uniqueTeamNames(parsed.rows)
+    if ("error" in named) {
+      setError(named.error)
+      return
+    }
+    const clash = desk?.teams.find((team) => named.names.some((name) => name.toLowerCase() === team.name.toLowerCase()))
+    if (clash) {
+      setError(`${clash.name} is already in this tournament`)
+      return
+    }
+    setCsvCounts({ teams: named.names.length, players: parsed.rows.length })
+    setPendingCsv(csv)
   }
 
   function downloadTemplate() {
@@ -286,9 +308,13 @@ function DeskPage({ tournamentId }: { tournamentId: number }) {
         className="form inline"
         onSubmit={(event) => {
           event.preventDefault()
-          const name = teamName
+          const name = teamName.trim().replace(/\s+/g, " ")
+          if (desk.teams.some((team) => team.name.toLowerCase() === name.toLowerCase())) {
+            setError("That team name is already in this tournament")
+            return
+          }
           setTeamName("")
-          run({ action: "createTeam", tournamentId, name })
+          void run({ action: "createTeam", tournamentId, name })
         }}
       >
         <input
@@ -323,7 +349,10 @@ function DeskPage({ tournamentId }: { tournamentId: number }) {
       ))}
 
       <h2>Sheet</h2>
-      {desk.matches.length === 0 ? <p className="empty">Add at least two teams, then save the rounds.</p> : null}
+      <button className="whistle" type="button" disabled={busy || desk.teams.length < 2} onClick={() => setGenerateOpen(true)}>
+        Generate fixtures
+      </button>
+      {desk.matches.length === 0 ? <p className="empty">Add at least two teams, then generate fixtures.</p> : null}
       {desk.matches.map((match) => (
         <Link key={match.id} className="fixture" to={`/m/${match.id}`}>
           <span className="side">
@@ -340,6 +369,39 @@ function DeskPage({ tournamentId }: { tournamentId: number }) {
           </span>
         </Link>
       ))}
+      {pendingCsv ? (
+        <ConfirmDialog
+          title={`Load ${csvCounts.teams} teams and ${csvCounts.players} players?`}
+          body="This adds those teams and players. Generate fixtures when the squads are in."
+          confirmLabel="Load"
+          busy={busy}
+          danger={false}
+          onCancel={() => {
+            if (!busy) setPendingCsv(null)
+          }}
+          onConfirm={() => {
+            const csv = pendingCsv
+            setPendingCsv(null)
+            void run({ action: "importTeams", tournamentId, csv })
+          }}
+        />
+      ) : null}
+      {generateOpen ? (
+        <ConfirmDialog
+          title="Generate fixtures?"
+          body={`This replaces every scheduled match with a round robin for ${desk.teams.length} teams. It will not run once a match has started.`}
+          confirmLabel="Generate fixtures"
+          busy={busy}
+          danger={false}
+          onCancel={() => {
+            if (!busy) setGenerateOpen(false)
+          }}
+          onConfirm={() => {
+            setGenerateOpen(false)
+            void run({ action: "generateFixtures", tournamentId })
+          }}
+        />
+      ) : null}
     </section>
   )
 }
