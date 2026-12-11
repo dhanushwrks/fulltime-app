@@ -1278,9 +1278,6 @@ function SettingsPanel({ board, onSaved }: { board: Board; onSaved: (board: Boar
               Save
             </button>
           </form>
-          <p className="inset">
-            <Link to={`/admin/t/${board.tournament.id}`}>Open the full desk</Link>
-          </p>
         </>
       ) : (
         <p className="empty inset">Match controls, team edits, and the desk stay with an admin. Scores on this page are public.</p>

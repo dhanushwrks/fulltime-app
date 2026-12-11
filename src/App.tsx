@@ -16,7 +16,6 @@ export function App() {
         <Route path="/m/:id" element={<MatchPage />} />
         <Route path="/account" element={<AccountPage />} />
         <Route path="/admin" element={<AdminPage />} />
-        <Route path="/admin/t/:id" element={<AdminPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </Frame>
