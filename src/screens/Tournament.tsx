@@ -309,7 +309,7 @@ function TablePanel({ board }: { board: Board }) {
           <span>YC / RC</span>
         </header>
         {board.cards.length === 0 ? <p className="empty flat">No cards yet.</p> : null}
-        <ol className="stat-list">
+        <ol className="stat-list plain">
           {board.cards.map((row) => (
             <li key={row.playerId}>
               <span>

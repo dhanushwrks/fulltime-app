@@ -27,8 +27,7 @@ export function Console({
         <div className="console-titles">
           <h1>{title}</h1>
           <p>
-            Referee & match console
-            {" · "}
+            <span>Match console</span>
             <Link to={settings}>Settings</Link>
           </p>
         </div>
