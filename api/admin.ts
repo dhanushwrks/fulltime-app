@@ -48,7 +48,7 @@ function explain(message: string) {
     return "The referee desk needs a database update. Run the latest SQL migrations in the Supabase SQL editor."
   }
   if (
-    /player_count|sub_count|extra_minutes|paused_at|home_xi|away_xi|replacement_player_id|assist_player_id|start_date|location|fixture_type|stage|played_seconds|first_added|second_added|half_seconds|full_seconds|first_added_at|second_added_at|clock_seconds/i.test(message) &&
+    /player_count|sub_count|extra_minutes|paused_at|home_xi|away_xi|replacement_player_id|assist_player_id|start_date|location|fixture_type|stage|played_seconds|first_added|second_added|half_seconds|full_seconds|first_added_at|second_added_at|clock_seconds|second_started_at/i.test(message) &&
     /does not exist|schema cache|could not find/i.test(message)
   ) {
     return "The database is missing a match-desk column. Run the latest SQL migrations in the Supabase SQL editor."
