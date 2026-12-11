@@ -23,6 +23,7 @@ type Body = {
   replacementId?: number
   minute?: number
   minutes?: number
+  seconds?: number
   playerIds?: number[]
   kind?: string
   reason?: string
@@ -70,11 +71,14 @@ async function whistle(body: Body, db: Db, fail: (message: string, status?: numb
     paused_at: null,
   }
   if (match.status === "first_half") {
-    patch.played_seconds = phaseElapsedSeconds(match.phase_started_at, match.paused_at ?? null, Date.now())
+    const elapsed = phaseElapsedSeconds(match.phase_started_at, match.paused_at ?? null, Date.now())
+    patch.played_seconds = elapsed
+    patch.half_seconds = elapsed
   }
   if (match.status === "second_half") {
-    const banked = bankedSeconds(match) ?? 0
-    patch.played_seconds = banked + phaseElapsedSeconds(match.phase_started_at, match.paused_at ?? null, Date.now())
+    const total = (bankedSeconds(match) ?? 0) + phaseElapsedSeconds(match.phase_started_at, match.paused_at ?? null, Date.now())
+    patch.played_seconds = total
+    patch.full_seconds = total
   }
   if (match.status === "scheduled") {
     const { starters } = squadSize(tournament?.player_count, tournament?.sub_count)
@@ -224,11 +228,18 @@ async function recordEvent(body: Body, db: Db, fail: (message: string, status?: 
     })
     if (assistBlocked) return fail(assistBlocked)
   }
-  const row: Record<string, unknown> = { match_id: matchId, player_id: playerId, team_id: teamId, kind, minute }
+  const row: Record<string, unknown> = {
+    match_id: matchId,
+    player_id: playerId,
+    team_id: teamId,
+    kind,
+    minute,
+    clock_seconds: storedSeconds(body.seconds, minute),
+  }
   if (kind === "goal" && assistId != null) row.assist_player_id = assistId
-  const { data, error } = await db.from("match_events").insert(row).select("id,kind,minute").single()
-  if (error) return fail(error.message)
-  return Response.json({ event: data })
+  const saved = await insertEvent(db, row, "id,kind,minute")
+  if (saved.error) return fail(saved.error)
+  return Response.json({ event: saved.data })
 }
 
 async function substitute(body: Body, db: Db, fail: (message: string, status?: number) => Response) {
@@ -275,20 +286,21 @@ async function substitute(body: Body, db: Db, fail: (message: string, status?: n
   )
   const minute = confirmedMinute(body.minute, clock)
   if (minute == null) return fail("The minute must be from 0 to 150")
-  const { data, error } = await db
-    .from("match_events")
-    .insert({
+  const saved = await insertEvent(
+    db,
+    {
       match_id: matchId,
       player_id: playerId,
       replacement_player_id: replacementId,
       team_id: teamId,
       kind: "substitution",
       minute,
-    })
-    .select("id,kind,minute,player_id,replacement_player_id")
-    .single()
-  if (error) return fail(error.message)
-  return Response.json({ event: data })
+      clock_seconds: storedSeconds(body.seconds, minute),
+    },
+    "id,kind,minute,player_id,replacement_player_id",
+  )
+  if (saved.error) return fail(saved.error)
+  return Response.json({ event: saved.data })
 }
 
 function missingColumn(message: string) {
@@ -351,9 +363,34 @@ async function addTime(body: Body, db: Db, fail: (message: string, status?: numb
     return fail("The database is missing added time. Run the latest SQL migration in the Supabase SQL editor.")
   }
   if (match[column] != null) return fail("Added time is already set for this half")
-  const updateError = await updateRow(db, "matches", matchId, { [column]: minutes })
+  const at =
+    (match.status === "second_half" ? (bankedSeconds(match) ?? 0) : 0) +
+    phaseElapsedSeconds(match.phase_started_at, match.paused_at ?? null, Date.now())
+  const atColumn = column === "first_added" ? "first_added_at" : "second_added_at"
+  const updateError = await updateRow(db, "matches", matchId, { [column]: minutes, [atColumn]: at })
   if (updateError) return fail(updateError)
   return Response.json({ minutes })
+}
+
+function storedSeconds(value: unknown, minute: number) {
+  const seconds = whole(value, 0, 20000)
+  if (seconds == null || Math.floor(seconds / 60) !== minute) return minute * 60
+  return seconds
+}
+
+async function insertEvent(db: Db, row: Record<string, unknown>, select: string) {
+  const next = { ...row }
+  let lastError = "Could not save"
+  for (;;) {
+    const { data, error } = await db.from("match_events").insert(next).select(select).single()
+    if (!error) return { data, error: null as string | null }
+    lastError = error.message as string
+    const missing = missingColumn(lastError)
+    if (!missing || !Object.prototype.hasOwnProperty.call(next, missing) || missing === "minute" || missing === "kind") {
+      return { data: null, error: lastError }
+    }
+    delete next[missing]
+  }
 }
 
 function bankedSeconds(match: { played_seconds?: number | null }) {
@@ -398,8 +435,12 @@ type RefMatch = {
   paused_at?: string | null
   extra_minutes?: number | null
   played_seconds?: number | null
+  half_seconds?: number | null
+  full_seconds?: number | null
   first_added?: number | null
   second_added?: number | null
+  first_added_at?: number | null
+  second_added_at?: number | null
   home_xi?: unknown
   away_xi?: unknown
 }
@@ -421,7 +462,7 @@ async function loadDesk(
     db,
     "matches",
     ["id", "status", "started_at", "phase_started_at", "home_team_id", "away_team_id", "tournament_id"],
-    ["paused_at", "extra_minutes", "home_xi", "away_xi", "played_seconds", "first_added", "second_added"],
+    ["paused_at", "extra_minutes", "home_xi", "away_xi", "played_seconds", "half_seconds", "full_seconds", "first_added", "second_added", "first_added_at", "second_added_at"],
     (query) => query.eq("id", matchId).maybeSingle(),
   )
   if (matchResult.error) return { error: matchResult.error }

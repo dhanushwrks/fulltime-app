@@ -20,8 +20,12 @@ type MatchRow = {
   phase_started_at: string | null
   extra_minutes?: number | null
   played_seconds?: number | null
+  half_seconds?: number | null
+  full_seconds?: number | null
   first_added?: number | null
   second_added?: number | null
+  first_added_at?: number | null
+  second_added_at?: number | null
   paused_at?: string | null
   home_xi?: number[] | null
   away_xi?: number[] | null
@@ -37,6 +41,7 @@ type EventRow = {
   team_id: number
   kind: string
   minute: number | null
+  clock_seconds?: number | null
   replacement_player_id?: number | null
   assist_player_id?: number | null
 }
@@ -57,7 +62,7 @@ function missingColumn(message: string) {
 
 function explain(message: string) {
   if (
-    /player_count|sub_count|extra_minutes|paused_at|home_xi|away_xi|replacement_player_id|assist_player_id|abandon_reason|start_date|location|fixture_type|stage|played_seconds|first_added|second_added/i.test(message) &&
+    /player_count|sub_count|extra_minutes|paused_at|home_xi|away_xi|replacement_player_id|assist_player_id|abandon_reason|start_date|location|fixture_type|stage|played_seconds|first_added|second_added|half_seconds|full_seconds|first_added_at|second_added_at|clock_seconds/i.test(message) &&
     /does not exist|schema cache|could not find/i.test(message)
   ) {
     return "The database is missing a match-desk column. Run the latest SQL migrations in the Supabase SQL editor."
@@ -151,7 +156,7 @@ export const board = withSupabase({ auth: "publishable" }, async (req, ctx) => {
       "home:teams!matches_home_team_id_fkey(id,name)",
       "away:teams!matches_away_team_id_fkey(id,name)",
     ],
-    ["extra_minutes", "paused_at", "home_xi", "away_xi", "abandon_reason", "stage", "played_seconds", "first_added", "second_added"],
+    ["extra_minutes", "paused_at", "home_xi", "away_xi", "abandon_reason", "stage", "played_seconds", "half_seconds", "full_seconds", "first_added", "second_added", "first_added_at", "second_added_at"],
   )
   if (matchResult.error) return Response.json({ message: explain(matchResult.error) }, { status: 400 })
 
@@ -161,7 +166,7 @@ export const board = withSupabase({ auth: "publishable" }, async (req, ctx) => {
     ? await selectFlexible(
         (columns) => ctx.supabase.from("match_events").select(columns).in("match_id", matchIds).order("id"),
         ["id", "match_id", "player_id", "team_id", "kind", "minute"],
-        ["replacement_player_id", "assist_player_id"],
+        ["replacement_player_id", "assist_player_id", "clock_seconds"],
       )
     : { data: [] as unknown, error: null as string | null }
   if (eventResult.error) return Response.json({ message: explain(eventResult.error) }, { status: 400 })

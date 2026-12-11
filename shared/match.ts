@@ -118,7 +118,9 @@ export function clockSeconds(
   return offset + phaseElapsedSeconds(phaseStartedAt, pausedAt, now)
 }
 
-export function addedPrompt(
+export type Milestone = "half-choice" | "half-call" | "full-choice" | "full-call"
+
+export function matchMilestone(
   status: string,
   totalSeconds: number,
   halfMinutes: number,
@@ -126,11 +128,16 @@ export function addedPrompt(
   firstAdded: number | null | undefined,
   secondAdded: number | null | undefined,
 ) {
-  const mark = Math.max(0, halfMinutes - 1) * 60
-  if (status === "first_half" && firstAdded == null && totalSeconds >= mark) return "first" as const
-  if (status === "second_half" && secondAdded == null) {
-    const start = playedSeconds == null ? Math.max(0, halfMinutes) * 60 : Math.max(0, playedSeconds)
-    if (totalSeconds >= start + mark) return "second" as const
+  const half = Math.max(0, halfMinutes) * 60
+  if (status === "first_half") {
+    if (firstAdded == null) return totalSeconds >= half ? ("half-choice" as const) : null
+    return totalSeconds >= half + Math.max(0, firstAdded) * 60 ? ("half-call" as const) : null
+  }
+  if (status === "second_half") {
+    const start = playedSeconds == null ? half : Math.max(0, playedSeconds)
+    const due = start + half
+    if (secondAdded == null) return totalSeconds >= due ? ("full-choice" as const) : null
+    return totalSeconds >= due + Math.max(0, secondAdded) * 60 ? ("full-call" as const) : null
   }
   return null
 }
