@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react"
 import { Link } from "react-router-dom"
+import { Spinner } from "../components/Loader"
 import { supabase } from "../lib/supabase"
 import { useSession } from "../lib/session"
 import { useTheme } from "../lib/theme"
@@ -115,7 +116,8 @@ export function AccountPage() {
         {error ? <p className="error">{error}</p> : null}
         {message ? <p className="ok">{message}</p> : null}
         <button className="whistle" type="submit" disabled={busy}>
-          {mode === "login" ? "Log in" : "Create account"}
+          {busy ? <Spinner /> : null}
+          {busy ? "Working" : mode === "login" ? "Log in" : "Create account"}
         </button>
       </form>
     </section>

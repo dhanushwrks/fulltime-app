@@ -1,4 +1,5 @@
 import { useEffect, useId } from "react"
+import { Spinner } from "./Loader"
 
 export function ConfirmDialog({
   title,
@@ -42,7 +43,8 @@ export function ConfirmDialog({
             Cancel
           </button>
           <button type="button" className={danger ? "go-btn danger-fill" : "go-btn"} disabled={busy} onClick={onConfirm}>
-            {confirmLabel}
+            {busy ? <Spinner /> : null}
+            {busy ? "Working" : confirmLabel}
           </button>
         </div>
       </div>
