@@ -1,6 +1,7 @@
 import { withSupabase } from "@supabase/server"
+import { parseRosterCsv } from "../shared/csv.js"
 import { roundRobin } from "../shared/fixtures.js"
-import { eventMinute, nextPhase, PLAYING_PHASES } from "../shared/match.js"
+import { canEditExtra, eventMinute, nextPhase, PLAYING_PHASES } from "../shared/match.js"
 import { toNodeHandler } from "../server/vercel-node.js"
 
 type Action = {
@@ -9,16 +10,35 @@ type Action = {
   halfMinutes?: number
   extraMinutes?: number
   rounds?: number
+  playerCount?: number
+  subCount?: number
   tournamentId?: number
   teamId?: number
   playerId?: number
   matchId?: number
   shirtNumber?: number | null
   kind?: string
+  csv?: string
+}
+
+type Db = {
+  from: (table: string) => any
 }
 
 function adminRole(appMetadata: Record<string, unknown> | undefined) {
   return appMetadata?.role === "admin"
+}
+
+function explain(message: string) {
+  if (/players_shirt_unique/i.test(message)) return "That shirt number is already used on this team"
+  if (/teams_name_unique/i.test(message)) return "That team name is already in this tournament"
+  if (
+    /player_count|sub_count|extra_minutes/i.test(message) &&
+    /does not exist|schema cache|could not find/i.test(message)
+  ) {
+    return "The database is missing match extra time or team size. Run the latest SQL migration in the Supabase SQL editor."
+  }
+  return message
 }
 
 function cleanName(value: unknown, max: number) {
@@ -34,12 +54,20 @@ function whole(value: unknown, min: number, max: number) {
   return value
 }
 
+function oneRecord(value: unknown) {
+  if (Array.isArray(value)) return value[0] ?? null
+  return value ?? null
+}
+
+function rosterMessage(name: string, count: number, playerCount: number, subCount: number) {
+  const limit = playerCount + subCount
+  return `${name} would have ${count} players. The roster limit is ${limit} (${playerCount} starting + ${subCount} subs).`
+}
+
 async function syncFixtures(
-  supabase: {
-    from: (table: string) => any
-  },
+  supabase: Db,
   tournamentId: number,
-) {
+): Promise<{ error?: string; locked?: boolean; fixtures?: Array<{ id: number }> }> {
   const { data: tournament, error } = await supabase
     .from("tournaments")
     .select("id,rounds")
@@ -94,6 +122,33 @@ async function syncFixtures(
   return { fixtures: inserted ?? [] }
 }
 
+async function rosterRoom(db: Db, teamId: number, adding: number) {
+  const { data: team, error } = await db
+    .from("teams")
+    .select("id,name,tournaments(player_count,sub_count)")
+    .eq("id", teamId)
+    .maybeSingle()
+  if (error) return { error: error.message }
+  if (!team) return { error: "Unknown team" }
+  const tournament = oneRecord(team.tournaments) as {
+    player_count: number | null
+    sub_count: number | null
+  } | null
+  if (tournament?.player_count == null || tournament.sub_count == null) {
+    return { error: "Roster size is missing. Run the team-size migration in the Supabase SQL editor." }
+  }
+  const { count, error: countError } = await db
+    .from("players")
+    .select("id", { count: "exact", head: true })
+    .eq("team_id", teamId)
+  if (countError) return { error: countError.message }
+  const next = (count ?? 0) + adding
+  if (next > tournament.player_count + tournament.sub_count) {
+    return { error: rosterMessage(team.name, next, tournament.player_count, tournament.sub_count) }
+  }
+  return { ok: true }
+}
+
 export const admin = withSupabase({ auth: "user" }, async (req, ctx) => {
   if (req.method !== "POST") {
     return Response.json({ message: "Method not allowed" }, { status: 405 })
@@ -110,26 +165,28 @@ export const admin = withSupabase({ auth: "user" }, async (req, ctx) => {
   }
 
   const db = ctx.supabase
-  const fail = (message: string, status = 400) => Response.json({ message }, { status })
+  const fail = (message: string, status = 400) => Response.json({ message: explain(message) }, { status })
 
   if (body.action === "createTournament") {
     const name = cleanName(body.name, 80)
     const halfMinutes = whole(body.halfMinutes ?? 45, 1, 45)
-    const extraMinutes = whole(body.extraMinutes ?? 0, 0, 30)
     const rounds = whole(body.rounds ?? 1, 1, 8)
-    if (!name || halfMinutes == null || extraMinutes == null || rounds == null) {
-      return fail("Check the tournament name, halves, extra time, and rounds")
+    const playerCount = whole(body.playerCount ?? 11, 1, 11)
+    const subCount = whole(body.subCount ?? 7, 0, 12)
+    if (!name || halfMinutes == null || rounds == null || playerCount == null || subCount == null) {
+      return fail("Check the tournament name, halves, rounds, and team size")
     }
     const { data, error } = await db
       .from("tournaments")
       .insert({
         name,
         half_minutes: halfMinutes,
-        extra_minutes: extraMinutes,
         rounds,
+        player_count: playerCount,
+        sub_count: subCount,
         created_by: ctx.userClaims?.id,
       })
-      .select("id,name,half_minutes,extra_minutes,rounds")
+      .select("id,name,half_minutes,rounds,player_count,sub_count")
       .single()
     if (error) return fail(error.message)
     return Response.json({ tournament: data })
@@ -138,10 +195,25 @@ export const admin = withSupabase({ auth: "user" }, async (req, ctx) => {
   if (body.action === "updateTournament") {
     const tournamentId = whole(body.tournamentId, 1, 1_000_000_000)
     const halfMinutes = whole(body.halfMinutes, 1, 45)
-    const extraMinutes = whole(body.extraMinutes, 0, 30)
     const rounds = whole(body.rounds, 1, 8)
-    if (tournamentId == null || halfMinutes == null || extraMinutes == null || rounds == null) {
-      return fail("Check the halves, extra time, and rounds")
+    const playerCount = whole(body.playerCount, 1, 11)
+    const subCount = whole(body.subCount, 0, 12)
+    if (tournamentId == null || halfMinutes == null || rounds == null || playerCount == null || subCount == null) {
+      return fail("Check the halves, rounds, and team size")
+    }
+    const { data: roster, error: rosterError } = await db
+      .from("teams")
+      .select("id,name,players(id)")
+      .eq("tournament_id", tournamentId)
+    if (rosterError) return fail(rosterError.message)
+    const limit = playerCount + subCount
+    for (const team of roster ?? []) {
+      const count = Array.isArray(team.players) ? team.players.length : 0
+      if (count > limit) {
+        return fail(
+          `${team.name} already has ${count} players. The roster limit would be ${limit} (${playerCount} starting + ${subCount} subs).`,
+        )
+      }
     }
     const { data: existing, error: existingError } = await db
       .from("matches")
@@ -153,7 +225,8 @@ export const admin = withSupabase({ auth: "user" }, async (req, ctx) => {
       .from("tournaments")
       .update({
         half_minutes: halfMinutes,
-        extra_minutes: extraMinutes,
+        player_count: playerCount,
+        sub_count: subCount,
         ...(locked ? {} : { rounds }),
       })
       .eq("id", tournamentId)
@@ -205,6 +278,8 @@ export const admin = withSupabase({ auth: "user" }, async (req, ctx) => {
         : whole(body.shirtNumber, 1, 99)
     if (teamId == null || !name) return fail("Player name is required")
     if (body.shirtNumber != null && shirt == null) return fail("Shirt number must be 1–99")
+  const room = await rosterRoom(db, teamId, 1)
+  if ("error" in room) return fail(room.error)
     const { data, error } = await db
       .from("players")
       .insert({ team_id: teamId, name, shirt_number: shirt })
@@ -222,19 +297,131 @@ export const admin = withSupabase({ auth: "user" }, async (req, ctx) => {
     return Response.json({ ok: true })
   }
 
+  if (body.action === "importTeams") {
+    const tournamentId = whole(body.tournamentId, 1, 1_000_000_000)
+    if (tournamentId == null || typeof body.csv !== "string") return fail("Choose a CSV file")
+    if (body.csv.length > 500_000) return fail("That CSV is too large")
+    const parsed = parseRosterCsv(body.csv)
+    if ("error" in parsed) return fail(parsed.error)
+
+    const { data: tournament, error: tournamentError } = await db
+      .from("tournaments")
+      .select("id,player_count,sub_count")
+      .eq("id", tournamentId)
+      .maybeSingle()
+    if (tournamentError) return fail(tournamentError.message)
+    if (!tournament) return fail("Unknown tournament", 404)
+    if (tournament.player_count == null || tournament.sub_count == null) {
+      return fail("Roster size is missing. Run the team-size migration in the Supabase SQL editor.")
+    }
+
+    const { data: teams, error: teamError } = await db
+      .from("teams")
+      .select("id,name,players(id,shirt_number)")
+      .eq("tournament_id", tournamentId)
+    if (teamError) return fail(teamError.message)
+
+    type Existing = {
+      id: number
+      name: string
+      players: Array<{ id: number; shirt_number: number | null }>
+    }
+    const existing = new Map<string, Existing>()
+    for (const team of (teams ?? []) as Existing[]) existing.set(team.name, team)
+
+    const grouped = new Map<string, typeof parsed.rows>()
+    for (const row of parsed.rows) {
+      const list = grouped.get(row.team) ?? []
+      list.push(row)
+      grouped.set(row.team, list)
+    }
+
+    for (const [name, rows] of grouped) {
+      const team = existing.get(name)
+      const current = team?.players.length ?? 0
+      if (current + rows.length > tournament.player_count + tournament.sub_count) {
+        return fail(rosterMessage(name, current + rows.length, tournament.player_count, tournament.sub_count))
+      }
+      if (!team) continue
+      const shirts = new Set(
+        team.players.flatMap((player) => (player.shirt_number == null ? [] : [player.shirt_number])),
+      )
+      for (const row of rows) {
+        if (row.shirt != null && shirts.has(row.shirt)) {
+          return fail(`${name} already has shirt ${row.shirt}`)
+        }
+      }
+    }
+
+    let created = 0
+    for (const name of grouped.keys()) {
+      if (existing.has(name)) continue
+      const { data, error } = await db
+        .from("teams")
+        .insert({ tournament_id: tournamentId, name })
+        .select("id,name")
+        .single()
+      if (error) return fail(error.message)
+      existing.set(name, { id: data.id, name: data.name, players: [] })
+      created += 1
+    }
+
+    const inserts = [...grouped.entries()].flatMap(([name, rows]) => {
+      const team = existing.get(name)
+      if (!team) return []
+      return rows.map((row) => ({
+        team_id: team.id,
+        name: row.player,
+        shirt_number: row.shirt,
+      }))
+    })
+    const { error: insertError } = await db.from("players").insert(inserts)
+    if (insertError) return fail(insertError.message)
+
+    const fixtures = created > 0 ? await syncFixtures(db, tournamentId) : {}
+    if (fixtures.error) return fail(fixtures.error)
+    return Response.json({
+      ok: true,
+      teams: grouped.size,
+      players: inserts.length,
+      ...fixtures,
+    })
+  }
+
+  if (body.action === "setMatchExtra") {
+    const matchId = whole(body.matchId, 1, 1_000_000_000)
+    const extraMinutes = whole(body.extraMinutes, 0, 30)
+    if (matchId == null || extraMinutes == null) return fail("Extra time must be 0–30 minutes")
+    const { data: match, error } = await db
+      .from("matches")
+      .select("id,status")
+      .eq("id", matchId)
+      .maybeSingle()
+    if (error) return fail(error.message)
+    if (!match) return fail("Unknown match", 404)
+    if (!canEditExtra(match.status)) return fail("Extra time can only be changed before it starts")
+    const { error: updateError } = await db
+      .from("matches")
+      .update({ extra_minutes: extraMinutes })
+      .eq("id", matchId)
+    if (updateError) return fail(updateError.message)
+    return Response.json({ extraMinutes })
+  }
+
   if (body.action === "whistle") {
     const matchId = whole(body.matchId, 1, 1_000_000_000)
     if (matchId == null) return fail("Unknown match")
     const { data: match, error } = await db
       .from("matches")
-      .select("id,status,started_at,tournament_id,tournaments(extra_minutes)")
+      .select("id,status,started_at,extra_minutes")
       .eq("id", matchId)
       .maybeSingle()
     if (error) return fail(error.message)
     if (!match) return fail("Unknown match", 404)
-    const tournament = oneRecord(match.tournaments) as { extra_minutes: number } | null
-    const extra = tournament?.extra_minutes ?? 0
-    const status = nextPhase(match.status, extra)
+    if (match.extra_minutes == null) {
+      return fail("Extra time is missing on this match. Run the latest SQL migration in the Supabase SQL editor.")
+    }
+    const status = nextPhase(match.status, match.extra_minutes)
     if (!status) return fail("This match is already over")
     const now = new Date().toISOString()
     const { error: updateError } = await db
@@ -259,7 +446,7 @@ export const admin = withSupabase({ auth: "user" }, async (req, ctx) => {
     }
     const { data: match, error } = await db
       .from("matches")
-      .select("id,status,phase_started_at,home_team_id,away_team_id,tournament_id,tournaments(half_minutes,extra_minutes)")
+      .select("id,status,phase_started_at,home_team_id,away_team_id,extra_minutes,tournaments(half_minutes)")
       .eq("id", matchId)
       .maybeSingle()
     if (error) return fail(error.message)
@@ -268,6 +455,9 @@ export const admin = withSupabase({ auth: "user" }, async (req, ctx) => {
     if (teamId !== match.home_team_id && teamId !== match.away_team_id) {
       return fail("That team is not in this match")
     }
+    if (match.extra_minutes == null) {
+      return fail("Extra time is missing on this match. Run the latest SQL migration in the Supabase SQL editor.")
+    }
     const { data: player, error: playerError } = await db
       .from("players")
       .select("id,team_id")
@@ -275,15 +465,12 @@ export const admin = withSupabase({ auth: "user" }, async (req, ctx) => {
       .maybeSingle()
     if (playerError) return fail(playerError.message)
     if (!player || player.team_id !== teamId) return fail("That player is not on this team")
-    const tournament = oneRecord(match.tournaments) as {
-      half_minutes: number
-      extra_minutes: number
-    } | null
+    const tournament = oneRecord(match.tournaments) as { half_minutes: number } | null
     const minute = eventMinute(
       match.status,
       match.phase_started_at,
       tournament?.half_minutes ?? 45,
-      tournament?.extra_minutes ?? 0,
+      match.extra_minutes,
     )
     const { data, error: insertError } = await db
       .from("match_events")
@@ -319,10 +506,5 @@ export const admin = withSupabase({ auth: "user" }, async (req, ctx) => {
 
   return fail("Unknown action")
 })
-
-function oneRecord(value: unknown) {
-  if (Array.isArray(value)) return value[0] ?? null
-  return value ?? null
-}
 
 export default toNodeHandler(admin)

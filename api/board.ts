@@ -18,6 +18,7 @@ type MatchRow = {
   status: string
   started_at: string | null
   phase_started_at: string | null
+  extra_minutes: number
   home: { id: number; name: string } | { id: number; name: string }[] | null
   away: { id: number; name: string } | { id: number; name: string }[] | null
 }
@@ -36,6 +37,16 @@ function one<T>(value: T | T[] | null) {
   return value
 }
 
+function explain(message: string) {
+  if (
+    /player_count|sub_count|extra_minutes/i.test(message) &&
+    /does not exist|schema cache|could not find/i.test(message)
+  ) {
+    return "The database is missing match extra time or team size. Run the latest SQL migration in the Supabase SQL editor."
+  }
+  return message
+}
+
 export const board = withSupabase({ auth: "publishable" }, async (req, ctx) => {
   if (req.method !== "GET") {
     return Response.json({ message: "Method not allowed" }, { status: 405 })
@@ -51,7 +62,7 @@ export const board = withSupabase({ auth: "publishable" }, async (req, ctx) => {
       ctx.supabase.from("matches").select("tournament_id,status"),
     ])
     if (error || matchError) {
-      return Response.json({ message: error?.message || matchError?.message }, { status: 400 })
+      return Response.json({ message: explain(error?.message || matchError?.message || "Could not load scores") }, { status: 400 })
     }
     const summary = (tournaments ?? []).map((tournament) => {
       const rows = (matches ?? []).filter((match) => match.tournament_id === tournament.id)
@@ -71,10 +82,10 @@ export const board = withSupabase({ auth: "publishable" }, async (req, ctx) => {
 
   const { data: tournament, error } = await ctx.supabase
     .from("tournaments")
-    .select("id,name,half_minutes,extra_minutes,rounds")
+    .select("id,name,half_minutes,extra_minutes,rounds,player_count,sub_count")
     .eq("id", id)
     .maybeSingle()
-  if (error) return Response.json({ message: error.message }, { status: 400 })
+  if (error) return Response.json({ message: explain(error.message) }, { status: 400 })
   if (!tournament) return Response.json({ message: "Unknown tournament" }, { status: 404 })
 
   const { data: teams, error: teamError } = await ctx.supabase
@@ -82,17 +93,17 @@ export const board = withSupabase({ auth: "publishable" }, async (req, ctx) => {
     .select("id,name,players(id,team_id,name,shirt_number)")
     .eq("tournament_id", id)
     .order("id")
-  if (teamError) return Response.json({ message: teamError.message }, { status: 400 })
+  if (teamError) return Response.json({ message: explain(teamError.message) }, { status: 400 })
 
   const { data: matches, error: matchError } = await ctx.supabase
     .from("matches")
     .select(
-      "id,tournament_id,round,home_team_id,away_team_id,status,started_at,phase_started_at,home:teams!matches_home_team_id_fkey(id,name),away:teams!matches_away_team_id_fkey(id,name)",
+      "id,tournament_id,round,home_team_id,away_team_id,status,started_at,phase_started_at,extra_minutes,home:teams!matches_home_team_id_fkey(id,name),away:teams!matches_away_team_id_fkey(id,name)",
     )
     .eq("tournament_id", id)
     .order("round")
     .order("id")
-  if (matchError) return Response.json({ message: matchError.message }, { status: 400 })
+  if (matchError) return Response.json({ message: explain(matchError.message) }, { status: 400 })
 
   const matchRows = (matches ?? []) as MatchRow[]
   const matchIds = matchRows.map((match) => match.id)
@@ -103,7 +114,7 @@ export const board = withSupabase({ auth: "publishable" }, async (req, ctx) => {
         .in("match_id", matchIds)
         .order("id")
     : { data: [], error: null }
-  if (eventError) return Response.json({ message: eventError.message }, { status: 400 })
+  if (eventError) return Response.json({ message: explain(eventError.message) }, { status: 400 })
 
   const teamRows = (teams ?? []) as TeamRow[]
   const eventRows = (events ?? []) as EventRow[]
