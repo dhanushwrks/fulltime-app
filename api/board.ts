@@ -1,7 +1,7 @@
 import { withSupabase } from "@supabase/server"
-import { leaderboards, matchScore } from "../shared/leaderboard.ts"
-import { isLive } from "../shared/match.ts"
-import { toNodeHandler } from "../server/vercel-node.ts"
+import { leaderboards, matchScore } from "../shared/leaderboard.js"
+import { isLive } from "../shared/match.js"
+import { toNodeHandler } from "../server/vercel-node.js"
 
 type TeamRow = {
   id: number

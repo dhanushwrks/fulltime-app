@@ -1,7 +1,7 @@
 import { withSupabase } from "@supabase/server"
-import { roundRobin } from "../shared/fixtures.ts"
-import { eventMinute, nextPhase, PLAYING_PHASES } from "../shared/match.ts"
-import { toNodeHandler } from "../server/vercel-node.ts"
+import { roundRobin } from "../shared/fixtures.js"
+import { eventMinute, nextPhase, PLAYING_PHASES } from "../shared/match.js"
+import { toNodeHandler } from "../server/vercel-node.js"
 
 type Action = {
   action?: string
