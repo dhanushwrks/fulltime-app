@@ -815,6 +815,7 @@ button.danger { color: var(--red); border-color: var(--red); }
   touch-action: none;
   user-select: none;
 }
+.drag-row.lifting { opacity: 0.35; }
 .drag-row .grip { color: var(--muted); font-weight: 800; letter-spacing: -0.12em; }
 .drag-row em, .player-pick em:not(.mark-y) { font-style: normal; color: var(--muted); }
 .drag-row .name, .player-pick .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -82,6 +82,7 @@ export function MatchPage() {
   const [kickOpen, setKickOpen] = useState(false)
   const [sheet, setSheet] = useState<RecordSheet | null>(null)
   const holdError = useRef(false)
+  const loadGen = useRef(0)
   const match = detail?.matches.find((row) => row.id === matchId)
   const half = detail?.tournament.half_minutes ?? 45
   const extra = match?.extra_minutes ?? detail?.tournament.extra_minutes ?? 0
@@ -89,17 +90,19 @@ export function MatchPage() {
 
   useEffect(() => {
     let stop = false
-    const refresh = () =>
+    const refresh = () => {
+      const ticket = ++loadGen.current
       fetchMatch(matchId)
         .then((next) => {
-          if (!stop) {
-            setDetail(next)
-            if (!holdError.current) setError(null)
-          }
+          if (stop || ticket !== loadGen.current) return
+          setDetail(next)
+          if (!holdError.current) setError(null)
         })
         .catch((reason: Error) => {
-          if (!stop) setError(reason.message)
+          if (stop || ticket !== loadGen.current) return
+          setError(reason.message)
         })
+    }
     refresh()
     const timer = window.setInterval(refresh, 4000)
     const channel = supabase
@@ -136,8 +139,9 @@ export function MatchPage() {
     holdError.current = false
     try {
       await adminCall(payload)
+      const ticket = ++loadGen.current
       const next = await fetchMatch(matchId)
-      setDetail(next)
+      if (ticket === loadGen.current) setDetail(next)
       return true
     } catch (reason) {
       holdError.current = true
@@ -549,11 +553,19 @@ function PlayerList({ players, empty, tag }: { players: Player[]; empty?: string
   )
 }
 
-function orderedIds(players: Player[], selected: number[]) {
-  const chosen = new Set(selected)
-  return orderSquad(players)
-    .filter((player) => chosen.has(player.id))
-    .map((player) => player.id)
+type Drag = { id: number; origin: Side; x: number; y: number; ox: number; oy: number; zone: Side | null }
+
+function targetAt(x: number, y: number): { zone: Side | null; playerId: number | null } {
+  for (const node of document.elementsFromPoint(x, y)) {
+    if (!(node instanceof Element) || node.closest(".drag-ghost")) continue
+    const zoneAttr = node.closest("[data-zone]")?.getAttribute("data-zone")
+    const zone: Side | null = zoneAttr === "start" || zoneAttr === "bench" ? zoneAttr : null
+    if (!zone) continue
+    const raw = node.closest("[data-player-id]")?.getAttribute("data-player-id")
+    const playerId = raw == null ? null : Number(raw)
+    return { zone, playerId: playerId != null && Number.isInteger(playerId) ? playerId : null }
+  }
+  return { zone: null, playerId: null }
 }
 
 function LineupDrag({
@@ -573,31 +585,23 @@ function LineupDrag({
 }) {
   const signature = starters.join(",")
   const [ids, setIds] = useState(starters)
-  const [drag, setDrag] = useState<{ id: number; origin: Side; x: number; y: number; ox: number; oy: number; zone: Side | null } | null>(null)
-  const dragRef = useRef<typeof drag>(null)
+  const [drag, setDrag] = useState<Drag | null>(null)
+  const dragRef = useRef<Drag | null>(null)
   const saving = useRef(false)
   useEffect(() => {
-    if (saving.current) return
+    if (saving.current || dragRef.current) return
     setIds(signature === "" ? [] : signature.split(",").map(Number))
   }, [signature])
   const cap = Math.min(11, Math.max(1, limit))
   const chosen = new Set(ids)
-  const starting = orderSquad(players).filter((player) => chosen.has(player.id))
+  const byId = new Map(players.map((player) => [player.id, player]))
+  const starting = ids.flatMap((id) => {
+    const player = byId.get(id)
+    return player ? [player] : []
+  })
   const bench = orderSquad(players).filter((player) => !chosen.has(player.id))
 
-  async function move(id: number, to: Side) {
-    if (busy) return
-    const has = ids.includes(id)
-    if ((to === "start" && has) || (to === "bench" && !has)) return
-    if (to === "start" && ids.length >= cap) {
-      onReject(`This tournament starts ${cap} players`)
-      return
-    }
-    if (to === "bench" && ids.length <= 1) {
-      onReject("Keep at least one starter")
-      return
-    }
-    const next = orderedIds(players, to === "start" ? [...ids, id] : ids.filter((item) => item !== id))
+  async function commit(next: number[]) {
     const previous = ids
     saving.current = true
     setIds(next)
@@ -606,42 +610,79 @@ function LineupDrag({
     if (!saved) setIds(previous)
   }
 
-  function pointerDown(event: PointerEvent<HTMLDivElement>, id: number, origin: Side) {
-    if (busy) return
-    event.currentTarget.setPointerCapture(event.pointerId)
-    const next = { id, origin, x: event.clientX, y: event.clientY, ox: event.clientX, oy: event.clientY, zone: origin as Side | null }
-    dragRef.current = next
-    setDrag(next)
-  }
-
-  function pointerMove(event: PointerEvent<HTMLDivElement>) {
-    const current = dragRef.current
-    if (!current) return
-    const hit = document.elementFromPoint(event.clientX, event.clientY)
-    const zoneAttr = hit?.closest("[data-zone]")?.getAttribute("data-zone")
-    const zone: Side | null = zoneAttr === "start" ? "start" : zoneAttr === "bench" ? "bench" : null
-    const next = { ...current, x: event.clientX, y: event.clientY, zone }
-    dragRef.current = next
-    setDrag(next)
-  }
-
-  function pointerUp(event: PointerEvent<HTMLDivElement>) {
-    const current = dragRef.current
-    dragRef.current = null
-    setDrag(null)
-    if (!current) return
-    const moved = Math.hypot(event.clientX - current.ox, event.clientY - current.oy) > 8
-    if (!moved) {
-      void move(current.id, current.origin === "start" ? "bench" : "start")
+  async function move(id: number, to: Side, ontoId: number | null) {
+    if (busy || saving.current) return
+    const fromStart = ids.includes(id)
+    if (to === "start" && fromStart) {
+      if (ontoId == null || ontoId === id || !ids.includes(ontoId)) return
+      const next = ids.filter((item) => item !== id)
+      const index = next.indexOf(ontoId)
+      next.splice(index < 0 ? next.length : index, 0, id)
+      await commit(next)
       return
     }
-    if (current.zone) void move(current.id, current.zone)
+    if (to === "bench" && !fromStart) return
+    if (to === "start") {
+      if (ids.length >= cap) {
+        if (ontoId == null || !ids.includes(ontoId)) {
+          onReject(`This side already has ${cap} starters. Drop onto one of them to swap.`)
+          return
+        }
+        await commit(ids.map((item) => (item === ontoId ? id : item)))
+        return
+      }
+      const next = [...ids]
+      const index = ontoId == null ? -1 : next.indexOf(ontoId)
+      next.splice(index < 0 ? next.length : index, 0, id)
+      await commit(next)
+      return
+    }
+    if (ids.length <= 1) {
+      onReject("Keep at least one starter")
+      return
+    }
+    await commit(ids.filter((item) => item !== id))
+  }
+
+  function pointerDown(event: PointerEvent<HTMLDivElement>, id: number, origin: Side) {
+    if (busy || event.button !== 0) return
+    event.preventDefault()
+    const start: Drag = { id, origin, x: event.clientX, y: event.clientY, ox: event.clientX, oy: event.clientY, zone: origin }
+    dragRef.current = start
+    setDrag(start)
+    const follow = (point: { clientX: number; clientY: number }) => {
+      const current = dragRef.current
+      if (!current) return
+      const hit = targetAt(point.clientX, point.clientY)
+      const next = { ...current, x: point.clientX, y: point.clientY, zone: hit.zone }
+      dragRef.current = next
+      setDrag(next)
+    }
+    const finish = (point: { clientX: number; clientY: number }) => {
+      window.removeEventListener("pointermove", follow)
+      window.removeEventListener("pointerup", finish)
+      window.removeEventListener("pointercancel", finish)
+      const current = dragRef.current
+      dragRef.current = null
+      setDrag(null)
+      if (!current) return
+      const moved = Math.hypot(point.clientX - current.ox, point.clientY - current.oy) > 8
+      if (!moved) {
+        void move(current.id, current.origin === "start" ? "bench" : "start", null)
+        return
+      }
+      const hit = targetAt(point.clientX, point.clientY)
+      if (hit.zone) void move(current.id, hit.zone, hit.playerId)
+    }
+    window.addEventListener("pointermove", follow)
+    window.addEventListener("pointerup", finish)
+    window.addEventListener("pointercancel", finish)
   }
 
   const ghost = drag ? players.find((player) => player.id === drag.id) : undefined
   return (
     <div className="lineup">
-      <p className="muted">Drag a player between the starting side and the substitutes. A short tap moves them too.</p>
+      <p className="muted">Drag a player between the starting side and the substitutes. Drop onto a starter to swap when the side is full. A short tap moves them too.</p>
       <LineupZone
         zone="start"
         title={`Starting · ${starting.length} of ${cap}`}
@@ -649,13 +690,8 @@ function LineupDrag({
         hot={drag?.zone === "start"}
         empty="Drag a starter here."
         busy={busy}
+        draggingId={drag?.id ?? null}
         onPointerDown={pointerDown}
-        onPointerMove={pointerMove}
-        onPointerUp={pointerUp}
-        onPointerCancel={() => {
-          dragRef.current = null
-          setDrag(null)
-        }}
         onMove={move}
       />
       <LineupZone
@@ -665,13 +701,8 @@ function LineupDrag({
         hot={drag?.zone === "bench"}
         empty="No substitutes."
         busy={busy}
+        draggingId={drag?.id ?? null}
         onPointerDown={pointerDown}
-        onPointerMove={pointerMove}
-        onPointerUp={pointerUp}
-        onPointerCancel={() => {
-          dragRef.current = null
-          setDrag(null)
-        }}
         onMove={move}
       />
       {ghost && drag ? (
@@ -691,10 +722,8 @@ function LineupZone({
   hot,
   empty,
   busy,
+  draggingId,
   onPointerDown,
-  onPointerMove,
-  onPointerUp,
-  onPointerCancel,
   onMove,
 }: {
   zone: Side
@@ -703,11 +732,9 @@ function LineupZone({
   hot: boolean
   empty: string
   busy: boolean
+  draggingId: number | null
   onPointerDown: (event: PointerEvent<HTMLDivElement>, id: number, origin: Side) => void
-  onPointerMove: (event: PointerEvent<HTMLDivElement>) => void
-  onPointerUp: (event: PointerEvent<HTMLDivElement>) => void
-  onPointerCancel: () => void
-  onMove: (id: number, to: Side) => void
+  onMove: (id: number, to: Side, ontoId: number | null) => void
 }) {
   return (
     <div className={hot ? "lineup-zone hot" : "lineup-zone"} data-zone={zone}>
@@ -716,19 +743,17 @@ function LineupZone({
       {players.map((player) => (
         <div
           key={player.id}
-          className="drag-row"
+          className={draggingId === player.id ? "drag-row lifting" : "drag-row"}
+          data-player-id={player.id}
           role="button"
           tabIndex={0}
           aria-label={`${player.name}, ${zone === "start" ? "starting" : "substitute"}. Drag or press to move.`}
           onPointerDown={(event) => onPointerDown(event, player.id, zone)}
-          onPointerMove={onPointerMove}
-          onPointerUp={onPointerUp}
-          onPointerCancel={onPointerCancel}
           onKeyDown={(event) => {
             if (busy) return
             if (event.key === "Enter" || event.key === " ") {
               event.preventDefault()
-              onMove(player.id, zone === "start" ? "bench" : "start")
+              onMove(player.id, zone === "start" ? "bench" : "start", null)
             }
           }}
         >
