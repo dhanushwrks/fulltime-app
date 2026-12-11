@@ -1320,7 +1320,7 @@ function PlayerForm({
 }
 
 function SettingsPanel({ board, onSaved }: { board: Board; onSaved: (board: Board) => void }) {
-  const { isAdmin, email } = useSession()
+  const { isAdmin, email, isGuest } = useSession()
   const { theme, toggle } = useTheme()
   const nextTheme = theme === "light" ? "dark" : "light"
   const [halfMinutes, setHalfMinutes] = useState(board.tournament.half_minutes ?? 45)
@@ -1407,9 +1407,9 @@ function SettingsPanel({ board, onSaved }: { board: Board; onSaved: (board: Boar
       </section>
       <section className="team-card">
         <h2>Account</h2>
-        <p className="muted">{email ? email : "Viewers can read every score without an account."}</p>
+        <p className="muted">{email ? email : isGuest ? "Guest · view only" : "Sign in, or continue as a guest."}</p>
         <Link className="sheet-btn" to="/account">
-          {email ? "Account" : "Sign in"}
+          {email ? "Account" : isGuest ? "Guest" : "Sign in"}
         </Link>
       </section>
       {isAdmin ? (

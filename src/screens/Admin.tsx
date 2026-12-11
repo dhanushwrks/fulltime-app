@@ -11,7 +11,7 @@ export function AdminPage() {
     return (
       <section>
         <h1>Desk</h1>
-        <p className="empty">Admins sign in from Account. Viewers can read fixtures without one.</p>
+        <p className="empty">Admins sign in from Account. Guests can read fixtures.</p>
         <Link className="whistle link-button" to="/account">
           Account
         </Link>

@@ -8,6 +8,19 @@ type SessionState = {
   session: Session | null
   email: string | null
   isAdmin: boolean
+  isGuest: boolean
+  enterGuest: () => void
+  leaveGuest: () => void
+}
+
+const GUEST_KEY = "fulltime-guest"
+
+function storedGuest() {
+  try {
+    return localStorage.getItem(GUEST_KEY) === "1"
+  } catch {
+    return false
+  }
 }
 
 const SessionContext = createContext<SessionState>({
@@ -15,6 +28,9 @@ const SessionContext = createContext<SessionState>({
   session: null,
   email: null,
   isAdmin: false,
+  isGuest: false,
+  enterGuest: () => {},
+  leaveGuest: () => {},
 })
 
 const OTP_TYPES = new Set<EmailOtpType>(["signup", "invite", "magiclink", "recovery", "email_change", "email"])
@@ -22,8 +38,27 @@ const handledLinks = new Set<string>()
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null)
+  const [guest, setGuest] = useState(storedGuest)
   const [ready, setReady] = useState(false)
   const navigate = useNavigate()
+
+  function enterGuest() {
+    try {
+      localStorage.setItem(GUEST_KEY, "1")
+    } catch {
+      /* private browsing can block storage; the visit still stays view-only */
+    }
+    setGuest(true)
+  }
+
+  function leaveGuest() {
+    try {
+      localStorage.removeItem(GUEST_KEY)
+    } catch {
+      /* ignore */
+    }
+    setGuest(false)
+  }
 
   useEffect(() => {
     let active = true
@@ -70,6 +105,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setReady(true)
     })
     const { data } = supabase.auth.onAuthStateChange((_event, next) => {
+      if (next) {
+        try {
+          localStorage.removeItem(GUEST_KEY)
+        } catch {
+          /* ignore */
+        }
+        setGuest(false)
+      }
       setSession(next)
       setReady(true)
     })
@@ -87,6 +130,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         session,
         email: session?.user.email ?? null,
         isAdmin: role === "admin",
+        isGuest: guest && !session,
+        enterGuest,
+        leaveGuest,
       }}
     >
       {children}

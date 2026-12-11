@@ -7,14 +7,12 @@ import { useSession } from "../lib/session"
 import { useTheme } from "../lib/theme"
 
 export function AccountPage() {
-  const { email, isAdmin, ready } = useSession()
+  const { email, isAdmin, isGuest, ready, enterGuest, leaveGuest } = useSession()
   const { theme, toggle } = useTheme()
   const nextTheme = theme === "light" ? "dark" : "light"
-  const [mode, setMode] = useState<"login" | "signup">("login")
   const [address, setAddress] = useState("")
   const [password, setPassword] = useState("")
   const [params] = useSearchParams()
-  const [message, setMessage] = useState<string | null>(null)
   const linkError = params.get("auth_error")
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -24,27 +22,14 @@ export function AccountPage() {
     event.preventDefault()
     setBusy(true)
     setError(null)
-    setMessage(null)
     try {
-      if (mode === "signup") {
-        const email = address.trim()
-        const emailRedirectTo = `${window.location.origin}/`
-        const { data, error: signUpError } = await supabase.auth.signUp({
-          email,
-          password,
-          options: { emailRedirectTo },
-        })
-        if (signUpError) throw signUpError
-        if (data.session) navigate("/")
-        else setMessage("Account created. Open the confirmation link in the email. It brings you back here, signed in. You are a viewer, not an admin.")
-      } else {
-        const { error: signInError } = await supabase.auth.signInWithPassword({
-          email: address.trim(),
-          password,
-        })
-        if (signInError) throw signInError
-        navigate("/")
-      }
+      const { error: signInError } = await supabase.auth.signInWithPassword({
+        email: address.trim(),
+        password,
+      })
+      if (signInError) throw signInError
+      leaveGuest()
+      navigate("/")
       setPassword("")
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not sign in")
@@ -53,10 +38,32 @@ export function AccountPage() {
     }
   }
 
+  function continueAsGuest() {
+    enterGuest()
+    navigate("/")
+  }
+
   if (!ready) {
     return (
       <Console title="Account" section="account" subtitle="Sign in">
         <p className="muted inset">Checking account…</p>
+      </Console>
+    )
+  }
+
+  if (isGuest && !email) {
+    return (
+      <Console title="Account" section="account" subtitle="Guest">
+        <section>
+          <h1>Guest</h1>
+          <p className="muted">View only. You can follow fixtures and scores. The desk stays with admins.</p>
+          <Link className="sheet-btn" to="/">
+            Tournaments
+          </Link>
+          <button type="button" className="whistle" onClick={leaveGuest}>
+            Log in instead
+          </button>
+        </section>
       </Console>
     )
   }
@@ -69,7 +76,7 @@ export function AccountPage() {
         <p className="identity">{email}</p>
         <p className="muted">
           {isAdmin
-            ? "You can run the desk. Everyone else can still read fixtures without an account."
+            ? "You can run the desk. Guests can follow fixtures and scores."
             : "You can follow fixtures and scores. The desk stays with admins."}
         </p>
         <button type="button" className="secondary" aria-pressed={theme === "light"} onClick={toggle}>
@@ -96,18 +103,10 @@ export function AccountPage() {
   }
 
   return (
-    <Console title="Account" section="account" subtitle={mode === "login" ? "Log in" : "Sign up"}>
+    <Console title="Account" section="account" subtitle="Log in">
     <section>
-      <h1>{mode === "login" ? "Log in" : "Sign up"}</h1>
-      <p className="muted">Viewers can sign up. New accounts are not admins. Scores stay public.</p>
-      <div className="segment">
-        <button type="button" aria-pressed={mode === "login"} onClick={() => setMode("login")}>
-          Log in
-        </button>
-        <button type="button" aria-pressed={mode === "signup"} onClick={() => setMode("signup")}>
-          Sign up
-        </button>
-      </div>
+      <h1>Log in</h1>
+      <p className="muted">Admins sign in to run the desk. Guests can follow the fixtures without an account.</p>
       <form className="form" onSubmit={onSubmit}>
         <label>
           Email
@@ -123,7 +122,7 @@ export function AccountPage() {
           Password
           <input
             type="password"
-            autoComplete={mode === "login" ? "current-password" : "new-password"}
+            autoComplete="current-password"
             minLength={6}
             required
             value={password}
@@ -132,12 +131,14 @@ export function AccountPage() {
         </label>
         {linkError ? <p className="error">{linkError}</p> : null}
         {error ? <p className="error">{error}</p> : null}
-        {message ? <p className="ok">{message}</p> : null}
         <button className="whistle" type="submit" disabled={busy}>
           {busy ? <Spinner /> : null}
-          {busy ? "Working" : mode === "login" ? "Log in" : "Create account"}
+          {busy ? "Working" : "Log in"}
         </button>
       </form>
+      <button type="button" className="secondary" disabled={busy} onClick={continueAsGuest}>
+        Continue as guest
+      </button>
     </section>
     </Console>
   )
