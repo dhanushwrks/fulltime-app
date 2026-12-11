@@ -1,7 +1,9 @@
 import { createServer } from "node:http"
 import { spawn } from "node:child_process"
 import { readFileSync } from "node:fs"
+import { register } from "node:module"
 import { resolve } from "node:path"
+register(new URL("./ts-resolve.mjs", import.meta.url), import.meta.url)
 
 function loadEnv(file) {
   try {
