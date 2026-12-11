@@ -1,5 +1,13 @@
 {
   "framework": "vite",
-  "buildCommand": "node server/bundle-api.mjs && npm run build",
-  "outputDirectory": "dist"
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist",
+  "functions": {
+    "api/board.ts": {
+      "includeFiles": "shared/**,server/**"
+    },
+    "api/admin.ts": {
+      "includeFiles": "shared/**,server/**"
+    }
+  }
 }
