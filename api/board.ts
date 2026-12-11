@@ -35,6 +35,7 @@ type EventRow = {
   kind: string
   minute: number | null
   replacement_player_id?: number | null
+  assist_player_id?: number | null
 }
 
 type QueryResult = { data: unknown; error: { message: string } | null }
@@ -53,7 +54,7 @@ function missingColumn(message: string) {
 
 function explain(message: string) {
   if (
-    /player_count|sub_count|extra_minutes|paused_at|home_xi|away_xi|replacement_player_id|abandon_reason|start_date|location|fixture_type|stage/i.test(message) &&
+    /player_count|sub_count|extra_minutes|paused_at|home_xi|away_xi|replacement_player_id|assist_player_id|abandon_reason|start_date|location|fixture_type|stage/i.test(message) &&
     /does not exist|schema cache|could not find/i.test(message)
   ) {
     return "The database is missing a match-desk column. Run the latest SQL migrations in the Supabase SQL editor."
@@ -157,7 +158,7 @@ export const board = withSupabase({ auth: "publishable" }, async (req, ctx) => {
     ? await selectFlexible(
         (columns) => ctx.supabase.from("match_events").select(columns).in("match_id", matchIds).order("id"),
         ["id", "match_id", "player_id", "team_id", "kind", "minute"],
-        ["replacement_player_id"],
+        ["replacement_player_id", "assist_player_id"],
       )
     : { data: [] as unknown, error: null as string | null }
   if (eventResult.error) return Response.json({ message: explain(eventResult.error) }, { status: 400 })

@@ -24,6 +24,7 @@ type Body = {
   playerIds?: number[]
   kind?: string
   reason?: string
+  assistId?: number | null
 }
 
 const ACTIONS = new Set(["whistle", "pause", "resume", "abandon", "setLineup", "recordEvent", "substitute"])
@@ -195,11 +196,28 @@ async function recordEvent(body: Body, db: Db, fail: (message: string, status?: 
   const minute = confirmedMinute(body.minute, clock)
   if (minute == null) return fail("The minute must be from 0 to 150")
   const kind = storedCardKind(body.kind, playerId, events)
-  const { data, error } = await db
-    .from("match_events")
-    .insert({ match_id: matchId, player_id: playerId, team_id: teamId, kind, minute })
-    .select("id,kind,minute")
-    .single()
+  const assistId = body.assistId == null ? null : whole(body.assistId, 1, 1_000_000_000)
+  if (kind === "goal" && body.assistId != null && assistId == null) {
+    return fail("Pick an assist from the players on the pitch")
+  }
+  if (kind === "goal" && assistId != null) {
+    if (assistId === playerId) return fail("The scorer and the assist must be different players")
+    if (!side.some((player) => player.id === assistId)) return fail("The assist is not on this team")
+    const assistBlocked = refuseCard({
+      status: match.status,
+      pausedAt: match.paused_at ?? null,
+      playerId: assistId,
+      players: side,
+      events,
+      teamId,
+      starterLimit: limits.starters,
+      named,
+    })
+    if (assistBlocked) return fail(assistBlocked)
+  }
+  const row: Record<string, unknown> = { match_id: matchId, player_id: playerId, team_id: teamId, kind, minute }
+  if (kind === "goal" && assistId != null) row.assist_player_id = assistId
+  const { data, error } = await db.from("match_events").insert(row).select("id,kind,minute").single()
   if (error) return fail(error.message)
   return Response.json({ event: data })
 }
@@ -385,7 +403,7 @@ async function loadDesk(
     db,
     "match_events",
     ["id", "player_id", "team_id", "kind", "minute"],
-    ["replacement_player_id"],
+    ["replacement_player_id", "assist_player_id"],
     (query) => query.eq("match_id", matchId).order("id"),
   )
   if (eventsResult.error) return { error: eventsResult.error }
