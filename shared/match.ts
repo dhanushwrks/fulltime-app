@@ -114,7 +114,7 @@ export function clockSeconds(
   if (status === "finished") return banked ?? 0
   if (status === "extra_halftime") return (half * 2 + extra) * 60
   if (!PLAYING_PHASES.has(status)) return 0
-  const offset = status === "second_half" ? (banked ?? half * 60) : minuteOffset(status, half, extra) * 60
+  const offset = status === "second_half" ? half * 60 : minuteOffset(status, half, extra) * 60
   return offset + phaseElapsedSeconds(phaseStartedAt, pausedAt, now)
 }
 
@@ -124,7 +124,6 @@ export function matchMilestone(
   status: string,
   totalSeconds: number,
   halfMinutes: number,
-  playedSeconds: number | null,
   firstAdded: number | null | undefined,
   secondAdded: number | null | undefined,
 ) {
@@ -134,8 +133,7 @@ export function matchMilestone(
     return totalSeconds >= half + Math.max(0, firstAdded) * 60 ? ("half-call" as const) : null
   }
   if (status === "second_half") {
-    const start = playedSeconds == null ? half : Math.max(0, playedSeconds)
-    const due = start + half
+    const due = half * 2
     if (secondAdded == null) return totalSeconds >= due ? ("full-choice" as const) : null
     return totalSeconds >= due + Math.max(0, secondAdded) * 60 ? ("full-call" as const) : null
   }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type PointerEvent } from "react"
+import { memo, useEffect, useRef, useState, type FormEvent, type PointerEvent } from "react"
 import { Link, useNavigate, useParams } from "react-router-dom"
 import { ConfirmDialog } from "../components/ConfirmDialog"
 import { Console } from "../components/Console"
@@ -33,6 +33,7 @@ type MatchRow = {
   played_seconds?: number | null
   half_seconds?: number | null
   full_seconds?: number | null
+  second_started_at?: string | null
   first_added?: number | null
   second_added?: number | null
   first_added_at?: number | null
@@ -56,6 +57,7 @@ type EventRow = {
   kind: string
   minute: number | null
   clock_seconds?: number | null
+  created_at?: string | null
   replacement_player_id?: number | null
   assist_player_id?: number | null
 }
@@ -100,7 +102,6 @@ export function MatchPage() {
   const half = detail?.tournament.half_minutes ?? 45
   const extra = match?.extra_minutes ?? detail?.tournament.extra_minutes ?? 0
   const played = match && "played_seconds" in match ? (match.played_seconds ?? 0) : null
-  const clock = useClock(match?.status ?? "scheduled", match?.phase_started_at ?? null, half, extra, match?.paused_at ?? null, played)
 
   useEffect(() => {
     let stop = false
@@ -159,6 +160,7 @@ export function MatchPage() {
     holdError.current = false
     try {
       await adminCall(payload)
+      setBusy(false)
       const ticket = ++loadGen.current
       const next = await fetchMatch(matchId)
       if (ticket === loadGen.current) setDetail(next)
@@ -206,20 +208,15 @@ export function MatchPage() {
   const stopping = substitutionsOpen(match.status, match.paused_at)
   const recording = isAdmin && !over && match.status !== "scheduled"
   const linedUp = match.status === "scheduled"
-  const milestone = matchMilestone(match.status, clock.seconds, half, played, match.first_added, match.second_added)
-  const milestoneReady =
-    milestone != null && (milestone.startsWith("half") ? "first_added" in match : "second_added" in match)
-  const showMilestone = isAdmin && milestoneReady && hiddenMilestone !== milestone
   const stoppage =
     match.status === "first_half" || match.status === "halftime"
       ? (match.first_added ?? 0)
       : match.status === "second_half" || match.status === "finished"
         ? (match.second_added ?? 0)
         : 0
-  const showClock = isLive(match.status) || (match.status === "finished" && clock.seconds > 0)
+  const frozenSeconds = clockSeconds(match.status, match.phase_started_at, half, extra, match.paused_at ?? null, Date.now(), played)
   const halfStamp = typeof match.half_seconds === "number" ? match.half_seconds : match.status === "halftime" ? (match.played_seconds ?? null) : null
   const fullStamp = typeof match.full_seconds === "number" ? match.full_seconds : match.status === "finished" && (match.played_seconds ?? 0) > 0 ? (match.played_seconds ?? null) : null
-  const whistle = whistleCopy(match.status, clock.label)
   const timeline = match.status === "scheduled" ? [] : matchTimeline(match, notes, half)
 
   return (
@@ -232,11 +229,18 @@ export function MatchPage() {
       <p className={isLive(match.status) ? "phase live" : "phase"}>
         {paused ? `${phaseLabel(match.status)} · paused` : phaseLabel(match.status)}
       </p>
-      {showClock ? (
-        <p className={paused ? "clock paused" : "clock"}>
-          {paused ? `Paused ${clock.label}` : clock.label}
-          {stoppage > 0 ? <span className="stoppage">+{stoppage}</span> : null}
-        </p>
+      {isLive(match.status) ? (
+        <TickingClock
+          status={match.status}
+          phaseStartedAt={match.phase_started_at ?? null}
+          half={half}
+          extra={extra}
+          pausedAt={match.paused_at ?? null}
+          played={played}
+          stoppage={stoppage}
+        />
+      ) : match.status === "finished" && frozenSeconds > 0 ? (
+        <p className="clock">{formatClock(frozenSeconds)}</p>
       ) : null}
       {halfStamp != null || fullStamp != null ? (
         <p className="stamps">
@@ -376,15 +380,24 @@ export function MatchPage() {
           }}
         />
       ) : null}
-      {showMilestone && milestone ? (
-        <MilestoneDialog
-          kind={milestone}
-          label={clock.label}
+      {isAdmin && !over ? (
+        <LiveMilestone
+          status={match.status}
+          phaseStartedAt={match.phase_started_at ?? null}
+          half={half}
+          extra={extra}
+          pausedAt={match.paused_at ?? null}
+          played={played}
+          firstAdded={match.first_added}
+          secondAdded={match.second_added}
+          halfColumn={"first_added" in match}
+          fullColumn={"second_added" in match}
+          hidden={hiddenMilestone}
           busy={busy}
           draft={addedDraft}
           onDraft={setAddedDraft}
-          onClose={() => {
-            if (!busy) setHiddenMilestone(milestone)
+          onHide={(kind) => {
+            if (!busy) setHiddenMilestone(kind)
           }}
           onCall={() => {
             void run({ action: "whistle", matchId: match.id })
@@ -393,12 +406,14 @@ export function MatchPage() {
         />
       ) : null}
       {whistleOpen ? (
-        <ConfirmDialog
-          title={whistle.title}
-          body={whistle.body}
-          confirmLabel={whistle.confirm}
+        <WhistleConfirm
+          status={match.status}
+          phaseStartedAt={match.phase_started_at ?? null}
+          half={half}
+          extra={extra}
+          pausedAt={match.paused_at ?? null}
+          played={played}
           busy={busy}
-          danger={false}
           onCancel={() => {
             if (!busy) setWhistleOpen(false)
           }}
@@ -433,8 +448,12 @@ export function MatchPage() {
       {sheet ? (
         <TeamSheet
           sheet={sheet}
-          minuteNow={clock.minute}
-          secondsNow={clock.seconds}
+          clockStatus={match.status}
+          phaseStartedAt={match.phase_started_at ?? null}
+          half={half}
+          extra={extra}
+          pausedAt={match.paused_at ?? null}
+          played={played}
           busy={busy}
           error={error}
           teamName={sheet.teamId === match.home_team_id ? (match.home?.name ?? "Home") : (match.away?.name ?? "Away")}
@@ -477,7 +496,7 @@ export function MatchPage() {
   )
 }
 
-function LineupBoard({
+const LineupBoard = memo(function LineupBoard({
   homeName,
   awayName,
   home,
@@ -545,7 +564,7 @@ function LineupBoard({
       </div>
     </div>
   )
-}
+})
 
 function TeamBlock({
   team,
@@ -955,8 +974,12 @@ function checkedMinute(value: string) {
 
 function TeamSheet({
   sheet,
-  minuteNow,
-  secondsNow,
+  clockStatus,
+  phaseStartedAt,
+  half,
+  extra,
+  pausedAt,
+  played,
   busy,
   error,
   teamName,
@@ -973,8 +996,12 @@ function TeamSheet({
   onSub,
 }: {
   sheet: RecordSheet
-  minuteNow: number
-  secondsNow: number
+  clockStatus: string
+  phaseStartedAt: string | null
+  half: number
+  extra: number
+  pausedAt: string | null
+  played: number | null
   busy: boolean
   error: string | null
   teamName: string
@@ -990,6 +1017,9 @@ function TeamSheet({
   onEvent: (player: Player, kind: "goal" | "yellow" | "red", minute: number, assistId: number | null, seconds: number) => Promise<boolean>
   onSub: (offId: number, onId: number, minute: number, seconds: number) => Promise<boolean>
 }) {
+  const clock = useClock(clockStatus, phaseStartedAt, half, extra, pausedAt, played)
+  const minuteNow = clock.minute
+  const secondsNow = clock.seconds
   const players = team?.players ?? []
   const byId = new Map(players.map((player) => [player.id, player]))
   const onPitch = orderSquad(players.filter((player) => pitch.on.has(player.id)))
@@ -1204,6 +1234,124 @@ function TeamSheet({
   )
 }
 
+function TickingClock({
+  status,
+  phaseStartedAt,
+  half,
+  extra,
+  pausedAt,
+  played,
+  stoppage,
+}: {
+  status: string
+  phaseStartedAt: string | null
+  half: number
+  extra: number
+  pausedAt: string | null
+  played: number | null
+  stoppage: number
+}) {
+  const clock = useClock(status, phaseStartedAt, half, extra, pausedAt, played)
+  const paused = Boolean(pausedAt)
+  return (
+    <p className={paused ? "clock paused" : "clock"}>
+      {paused ? `Paused ${clock.label}` : clock.label}
+      {stoppage > 0 ? <span className="stoppage">+{stoppage}</span> : null}
+    </p>
+  )
+}
+
+function LiveMilestone({
+  status,
+  phaseStartedAt,
+  half,
+  extra,
+  pausedAt,
+  played,
+  firstAdded,
+  secondAdded,
+  halfColumn,
+  fullColumn,
+  hidden,
+  busy,
+  draft,
+  onDraft,
+  onHide,
+  onCall,
+  onAdd,
+}: {
+  status: string
+  phaseStartedAt: string | null
+  half: number
+  extra: number
+  pausedAt: string | null
+  played: number | null
+  firstAdded: number | null | undefined
+  secondAdded: number | null | undefined
+  halfColumn: boolean
+  fullColumn: boolean
+  hidden: string | null
+  busy: boolean
+  draft: string
+  onDraft: (value: string) => void
+  onHide: (kind: "half-choice" | "half-call" | "full-choice" | "full-call") => void
+  onCall: () => void
+  onAdd: (event: FormEvent) => void
+}) {
+  const clock = useClock(status, phaseStartedAt, half, extra, pausedAt, played)
+  const milestone = matchMilestone(status, clock.seconds, half, firstAdded, secondAdded)
+  const ready = milestone != null && (milestone.startsWith("half") ? halfColumn : fullColumn)
+  if (!ready || !milestone || hidden === milestone) return null
+  return (
+    <MilestoneDialog
+      kind={milestone}
+      label={clock.label}
+      busy={busy}
+      draft={draft}
+      onDraft={onDraft}
+      onClose={() => onHide(milestone)}
+      onCall={onCall}
+      onAdd={onAdd}
+    />
+  )
+}
+
+function WhistleConfirm({
+  status,
+  phaseStartedAt,
+  half,
+  extra,
+  pausedAt,
+  played,
+  busy,
+  onCancel,
+  onConfirm,
+}: {
+  status: string
+  phaseStartedAt: string | null
+  half: number
+  extra: number
+  pausedAt: string | null
+  played: number | null
+  busy: boolean
+  onCancel: () => void
+  onConfirm: () => void
+}) {
+  const clock = useClock(status, phaseStartedAt, half, extra, pausedAt, played)
+  const copy = whistleCopy(status, clock.label, formatClock(half * 60))
+  return (
+    <ConfirmDialog
+      title={copy.title}
+      body={copy.body}
+      confirmLabel={copy.confirm}
+      busy={busy}
+      danger={false}
+      onCancel={onCancel}
+      onConfirm={onConfirm}
+    />
+  )
+}
+
 function useClock(
   status: string,
   phaseStartedAt: string | null,
@@ -1223,7 +1371,7 @@ function useClock(
   return { minute: Math.min(150, Math.floor(seconds / 60)), label: formatClock(seconds), seconds }
 }
 
-function whistleCopy(status: string, label: string) {
+function whistleCopy(status: string, label: string, restart: string) {
   switch (status) {
     case "scheduled":
       return {
@@ -1234,13 +1382,13 @@ function whistleCopy(status: string, label: string) {
     case "first_half":
       return {
         title: "Call half time?",
-        body: `The break starts at ${label}. The second half continues from there.`,
+        body: `Half time is recorded at ${label}. The second half kicks off at ${restart}.`,
         confirm: "Call half time",
       }
     case "halftime":
       return {
         title: "Kick off the second half?",
-        body: `The clock continues from ${label}.`,
+        body: `The clock starts at ${restart}. Half time stays at ${label}.`,
         confirm: "Kick off",
       }
     case "second_half":
@@ -1345,38 +1493,48 @@ function matchTimeline(match: MatchRow, events: EventRow[], halfMinutes: number)
     rows.push({
       key: "extra-first",
       seconds: typeof match.first_added_at === "number" ? match.first_added_at : halfLength,
-      rank: 2,
+      rank: 1,
       kind: "mark",
       label: `Extra time +${match.first_added}`,
     })
   }
-  if (halfAt != null) rows.push({ key: "halftime", seconds: halfAt, rank: 3, kind: "mark", label: "Half time" })
-  if (halfAt != null && match.status !== "first_half" && match.status !== "halftime") {
-    rows.push({ key: "second", seconds: halfAt, rank: 4, kind: "mark", label: "Kick off second half" })
+  if (halfAt != null) rows.push({ key: "halftime", seconds: halfAt, rank: 2, kind: "mark", label: "Half time" })
+  if (halfAt != null && match.status !== "first_half" && match.status !== "halftime" && match.status !== "scheduled") {
+    rows.push({ key: "second", seconds: halfLength, rank: 3, kind: "mark", label: "Kick off second half" })
   }
   if ((match.second_added ?? 0) > 0) {
     rows.push({
       key: "extra-second",
-      seconds: typeof match.second_added_at === "number" ? match.second_added_at : (halfAt ?? halfLength) + halfLength,
-      rank: 5,
+      seconds: typeof match.second_added_at === "number" ? match.second_added_at : halfLength * 2,
+      rank: 4,
       kind: "mark",
       label: `Extra time +${match.second_added}`,
     })
   }
-  if (fullAt != null) rows.push({ key: "fulltime", seconds: fullAt, rank: 6, kind: "mark", label: "Full time" })
+  if (fullAt != null) rows.push({ key: "fulltime", seconds: fullAt, rank: 5, kind: "mark", label: "Full time" })
   for (const event of events) {
+    const seconds = typeof event.clock_seconds === "number" ? event.clock_seconds : (event.minute ?? 0) * 60
     rows.push({
       key: `event-${event.id}`,
-      seconds: typeof event.clock_seconds === "number" ? event.clock_seconds : (event.minute ?? 0) * 60,
-      rank: 1,
+      seconds,
+      rank: inSecondHalf(event, match, halfAt) ? 4 : 1,
       kind: "event",
       event,
     })
   }
-  return rows.sort((a, b) => a.seconds - b.seconds || a.rank - b.rank)
+  return rows.sort((a, b) => a.rank - b.rank || a.seconds - b.seconds)
 }
 
-function MatchTimeline({
+function inSecondHalf(event: EventRow, match: MatchRow, halfAt: number | null) {
+  const started =
+    match.second_started_at ??
+    (match.status === "second_half" || match.status === "finished" ? (match.phase_started_at ?? null) : null)
+  if (started && event.created_at) return event.created_at >= started
+  const seconds = typeof event.clock_seconds === "number" ? event.clock_seconds : (event.minute ?? 0) * 60
+  return halfAt != null && seconds > halfAt
+}
+
+const MatchTimeline = memo(function MatchTimeline({
   rows,
   homeTeamId,
   names,
@@ -1439,7 +1597,7 @@ function MatchTimeline({
       ) : null}
     </section>
   )
-}
+})
 
 function TimelineFact({ event, names, side }: { event: EventRow; names: Map<number, string>; side: "home" | "away" }) {
   const icon = <EventIcon kind={event.kind} />
