@@ -126,10 +126,8 @@ a { color: inherit; }
   color: #b7ebc9;
 }
 .console-titles p span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.console-titles a { flex: none; color: #fff; font-weight: 800; text-decoration: underline; text-underline-offset: 2px; }
 .console-tools { display: flex; gap: 8px; flex: none; }
 .tool { width: 42px; height: 42px; border: 0; padding: 0; border-radius: 50%; display: grid; place-items: center; text-decoration: none; color: inherit; }
-.tool.wa { background: #1fa855; }
 .tool.theme { background: #0b3d28; }
 .tool.gear { background: #5e6770; }
 

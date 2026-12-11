@@ -15,8 +15,6 @@ export function Console({
 }) {
   const { theme, toggle } = useTheme()
   const nextTheme = theme === "light" ? "dark" : "light"
-  const page = tournamentId ? `${window.location.origin}/t/${tournamentId}` : window.location.origin
-  const whatsapp = `https://wa.me/?text=${encodeURIComponent(`${title} ${page}`)}`
   const settings = tournamentId ? `/t/${tournamentId}/settings` : "/account"
   return (
     <div className="console">
@@ -26,15 +24,9 @@ export function Console({
         </span>
         <div className="console-titles">
           <h1>{title}</h1>
-          <p>
-            <span>Match console</span>
-            <Link to={settings}>Settings</Link>
-          </p>
+          <p>Match console</p>
         </div>
         <div className="console-tools">
-          <a className="tool wa" href={whatsapp} target="_blank" rel="noopener noreferrer" aria-label="Share on WhatsApp">
-            <WhatsAppIcon />
-          </a>
           <button
             type="button"
             className="tool theme"
@@ -44,6 +36,9 @@ export function Console({
           >
             {theme === "light" ? <MoonIcon /> : <SunIcon />}
           </button>
+          <Link className="tool gear" to={settings} aria-label="Settings">
+            <GearIcon />
+          </Link>
         </div>
       </header>
       {children}
@@ -85,23 +80,24 @@ function BallIcon() {
   )
 }
 
-function WhatsAppIcon() {
-  return (
-    <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
-      <path
-        fill="#fff"
-        d="M12 3.4A8.6 8.6 0 0 0 4.9 16.2L3.6 20.6l4.5-1.2A8.6 8.6 0 1 0 12 3.4zm4.7 12.2c-.2.6-1.1 1-1.6 1.1-.4.1-.9.2-2.9-.6-2.4-1-4-3.4-4.1-3.6-.1-.2-1-1.3-1-2.5s.6-1.8.9-2c.2-.2.5-.3.7-.3h.5c.2 0 .4 0 .5.4.2.5.7 1.7.7 1.8.1.2 0 .3-.1.5l-.3.4c-.1.1-.2.3-.1.5.2.3.7 1.2 1.6 1.9 1.1.9 2 1.1 2.3 1.3.2.1.4.1.5-.1l.5-.6c.1-.2.3-.2.5-.1l1.6.8c.2.1.4.2.4.3.1.2 0 .6-.2.9z"
-      />
-    </svg>
-  )
-}
-
 function MoonIcon() {
   return (
     <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
       <path
         fill="#fff"
         d="M14.5 3.2a8.2 8.2 0 1 0 6.3 13.2A7 7 0 0 1 14.5 3.2z"
+      />
+    </svg>
+  )
+}
+
+function GearIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+      <path
+        fill="#fff"
+        fillRule="evenodd"
+        d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.2 7.2 0 0 0-1.63-.94l-.36-2.54a.5.5 0 0 0-.5-.42h-3.84a.5.5 0 0 0-.5.42l-.36 2.54c-.59.22-1.13.54-1.63.94l-2.39-.96a.5.5 0 0 0-.6.22L2.71 8.84a.5.5 0 0 0 .12.64l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.13.22.4.31.6.22l2.39-.96c.5.4 1.04.72 1.63.94l.36 2.54c.05.24.26.42.5.42h3.84c.24 0 .45-.18.5-.42l.36-2.54c.59-.22 1.13-.54 1.63-.94l2.39.96c.22.09.47 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"
       />
     </svg>
   )
