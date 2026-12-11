@@ -1,0 +1,108 @@
+import { useState, type FormEvent } from "react"
+import { supabase } from "../lib/supabase"
+import { useSession } from "../lib/session"
+
+export function AccountPage() {
+  const { email, isAdmin, ready } = useSession()
+  const [mode, setMode] = useState<"login" | "signup">("login")
+  const [address, setAddress] = useState("")
+  const [password, setPassword] = useState("")
+  const [message, setMessage] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  async function onSubmit(event: FormEvent) {
+    event.preventDefault()
+    setBusy(true)
+    setError(null)
+    setMessage(null)
+    try {
+      if (mode === "signup") {
+        const { data, error: signUpError } = await supabase.auth.signUp({
+          email: address.trim(),
+          password,
+        })
+        if (signUpError) throw signUpError
+        if (data.session) setMessage("You're in. Fixtures stay open either way.")
+        else setMessage("Account created. Confirm the email, then log in. You are a viewer, not an admin.")
+      } else {
+        const { error: signInError } = await supabase.auth.signInWithPassword({
+          email: address.trim(),
+          password,
+        })
+        if (signInError) throw signInError
+      }
+      setPassword("")
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not sign in")
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!ready) return <p className="muted">Checking account…</p>
+
+  if (email) {
+    return (
+      <section>
+        <h1>{isAdmin ? "Admin" : "Viewer"}</h1>
+        <p className="identity">{email}</p>
+        <p className="muted">
+          {isAdmin
+            ? "You can run the desk. Everyone else can still read fixtures without an account."
+            : "You can follow fixtures and scores. The desk stays with admins."}
+        </p>
+        <button
+          className="whistle"
+          type="button"
+          onClick={() => supabase.auth.signOut()}
+        >
+          Log out
+        </button>
+      </section>
+    )
+  }
+
+  return (
+    <section>
+      <h1>{mode === "login" ? "Log in" : "Sign up"}</h1>
+      <p className="muted">Viewers can sign up. New accounts are not admins. Scores stay public.</p>
+      <div className="segment">
+        <button type="button" aria-pressed={mode === "login"} onClick={() => setMode("login")}>
+          Log in
+        </button>
+        <button type="button" aria-pressed={mode === "signup"} onClick={() => setMode("signup")}>
+          Sign up
+        </button>
+      </div>
+      <form className="form" onSubmit={onSubmit}>
+        <label>
+          Email
+          <input
+            type="email"
+            autoComplete="email"
+            required
+            value={address}
+            onChange={(event) => setAddress(event.target.value)}
+          />
+        </label>
+        <label>
+          Password
+          <input
+            type="password"
+            autoComplete={mode === "login" ? "current-password" : "new-password"}
+            minLength={6}
+            required
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+          />
+        </label>
+        {error ? <p className="error">{error}</p> : null}
+        {message ? <p className="ok">{message}</p> : null}
+        <button className="whistle" type="submit" disabled={busy}>
+          {mode === "login" ? "Log in" : "Create account"}
+        </button>
+      </form>
+    </section>
+  )
+}
