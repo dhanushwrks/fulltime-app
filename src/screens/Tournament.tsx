@@ -10,6 +10,7 @@ import { useSession } from "../lib/session"
 import { goldenBoot, goalDifference, standings } from "../lib/table"
 import { useTheme } from "../lib/theme"
 import { supabase } from "../lib/supabase"
+import { parseRosterCsv, uniqueTeamNames } from "../../shared/csv"
 import { isLive, orderSquad } from "../../shared/match"
 
 const CSV_TEMPLATE = `team,player,shirt
@@ -127,6 +128,7 @@ function MatchesPanel({ board, now, banner }: { board: Board; now: number; banne
   const { isAdmin } = useSession()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [pendingKick, setPendingKick] = useState<number | null>(null)
   const names = new Map(board.teams.flatMap((team) => team.players.map((player) => [player.id, player.name])))
   const half = board.tournament.half_minutes ?? 45
 
@@ -138,12 +140,13 @@ function MatchesPanel({ board, now, banner }: { board: Board; now: number; banne
       navigate(`/m/${matchId}`)
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not kick off")
+      setPendingKick(null)
       setBusy(false)
     }
   }
 
   if (board.matches.length === 0) {
-    return <p className="empty inset">Fixtures appear when an admin adds two teams.</p>
+    return <p className="empty inset">Generate fixtures from Teams once two teams are in.</p>
   }
 
   return (
@@ -194,9 +197,14 @@ function MatchesPanel({ board, now, banner }: { board: Board; now: number; banne
               </div>
             ) : null}
             {upcoming && isAdmin ? (
-              <button className="go-btn" type="button" disabled={busy} onClick={() => kick(match.id)}>
-                Kick Off Match
-              </button>
+              <>
+                <Link className="sheet-btn" to={`/m/${match.id}`}>
+                  Line up the sides
+                </Link>
+                <button className="go-btn" type="button" disabled={busy} onClick={() => setPendingKick(match.id)}>
+                  Kick Off Match
+                </button>
+              </>
             ) : null}
             {upcoming && !isAdmin ? (
               <Link className="sheet-btn" to={`/m/${match.id}`}>
@@ -216,6 +224,22 @@ function MatchesPanel({ board, now, banner }: { board: Board; now: number; banne
           </article>
         )
       })}
+      {pendingKick != null ? (
+        <ConfirmDialog
+          title="Kick off this match?"
+          body="The clock starts. Open the match first if a side still needs naming. An open side starts from the lowest shirt numbers."
+          confirmLabel="Kick off"
+          busy={busy}
+          danger={false}
+          onCancel={() => {
+            if (!busy) setPendingKick(null)
+          }}
+          onConfirm={() => {
+            const matchId = pendingKick
+            void kick(matchId)
+          }}
+        />
+      ) : null}
     </div>
   )
 }
@@ -303,7 +327,7 @@ function TablePanel({ board }: { board: Board }) {
   )
 }
 
-type Confirm = { title: string; body: string; confirmLabel: string; payload: Record<string, unknown> }
+type Confirm = { title: string; body: string; confirmLabel: string; danger?: boolean; payload: Record<string, unknown> }
 
 function TeamsPanel({ board, onSaved }: { board: Board; onSaved: () => Promise<unknown> }) {
   const { isAdmin } = useSession()
@@ -434,9 +458,13 @@ function TeamsPanel({ board, onSaved }: { board: Board; onSaved: () => Promise<u
           className="team-card add-team"
           onSubmit={(event) => {
             event.preventDefault()
-            const name = teamName
+            const name = teamName.trim().replace(/\s+/g, " ")
+            if (board.teams.some((team) => team.name.toLowerCase() === name.toLowerCase())) {
+              setError("That team name is already in this tournament")
+              return
+            }
             setTeamName("")
-            run({ action: "createTeam", tournamentId: board.tournament.id, name })
+            void run({ action: "createTeam", tournamentId: board.tournament.id, name })
           }}
         >
           <label>
@@ -448,12 +476,33 @@ function TeamsPanel({ board, onSaved }: { board: Board; onSaved: () => Promise<u
           </button>
         </form>
       ) : null}
+      {isAdmin && board.teams.length >= 2 ? (
+        <div className="inset">
+        <button
+          className="go-btn"
+          type="button"
+          disabled={busy}
+          onClick={() =>
+            setConfirm({
+              title: "Generate fixtures?",
+              body: `This replaces every scheduled match with a round robin for ${board.teams.length} teams. It will not run once a match has started.`,
+              confirmLabel: "Generate fixtures",
+              danger: false,
+              payload: { action: "generateFixtures", tournamentId: board.tournament.id },
+            })
+          }
+        >
+          Generate fixtures
+        </button>
+        </div>
+      ) : null}
       {confirm ? (
         <ConfirmDialog
           title={confirm.title}
           body={confirm.body}
           confirmLabel={confirm.confirmLabel}
           busy={busy}
+          danger={confirm.danger !== false}
           onCancel={() => {
             if (!busy) setConfirm(null)
           }}
@@ -521,6 +570,8 @@ function SettingsPanel({ board, onSaved }: { board: Board; onSaved: (board: Boar
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [note, setNote] = useState<string | null>(null)
+  const [pendingCsv, setPendingCsv] = useState<string | null>(null)
+  const [csvCounts, setCsvCounts] = useState({ teams: 0, players: 0 })
   const roster = playerCount + subCount
 
   useEffect(() => {
@@ -562,16 +613,47 @@ function SettingsPanel({ board, onSaved }: { board: Board; onSaved: (board: Boar
     const file = event.target.files?.[0]
     event.target.value = ""
     if (!file) return
+    setError(null)
+    setNote(null)
+    let csv = ""
+    try {
+      csv = await file.text()
+    } catch {
+      setError("Could not read that file")
+      return
+    }
+    const parsed = parseRosterCsv(csv)
+    if ("error" in parsed) {
+      setError(parsed.error)
+      return
+    }
+    const named = uniqueTeamNames(parsed.rows)
+    if ("error" in named) {
+      setError(named.error)
+      return
+    }
+    const clash = board.teams.find((team) => named.names.some((name) => name.toLowerCase() === team.name.toLowerCase()))
+    if (clash) {
+      setError(`${clash.name} is already in this tournament`)
+      return
+    }
+    setCsvCounts({ teams: named.names.length, players: parsed.rows.length })
+    setPendingCsv(csv)
+  }
+
+  async function loadCsv() {
+    if (!pendingCsv) return
     setBusy(true)
     setError(null)
     setNote(null)
     try {
-      const csv = await file.text()
-      const result = await adminCall({ action: "importTeams", tournamentId: board.tournament.id, csv })
+      const result = await adminCall({ action: "importTeams", tournamentId: board.tournament.id, csv: pendingCsv })
       const players = typeof result.players === "number" ? result.players : 0
       const teams = typeof result.teams === "number" ? result.teams : 0
+      setPendingCsv(null)
       await refresh(`Imported ${players} player${players === 1 ? "" : "s"} on ${teams} team${teams === 1 ? "" : "s"}.`)
     } catch (reason) {
+      setPendingCsv(null)
       setError(reason instanceof Error ? reason.message : "Could not import")
     } finally {
       setBusy(false)
@@ -608,7 +690,7 @@ function SettingsPanel({ board, onSaved }: { board: Board; onSaved: (board: Boar
           <form className="team-card form" onSubmit={save}>
             <h2>Squad and rounds</h2>
             <p className="muted">
-              Each team can list {roster} players ({playerCount} starting and {subCount} subs). Extra time is set on the match sheet. 0 means none.
+              Each team can list {roster} players ({playerCount} starting and {subCount} subs). Extra time is set on the match sheet. 0 means none. Fixtures update when you generate them on Teams.
             </p>
             <div className="pair">
               <label>
@@ -655,6 +737,21 @@ function SettingsPanel({ board, onSaved }: { board: Board; onSaved: (board: Boar
       )}
       {note ? <p className="ok inset">{note}</p> : null}
       {error ? <p className="error inset">{error}</p> : null}
+      {pendingCsv ? (
+        <ConfirmDialog
+          title={`Load ${csvCounts.teams} teams and ${csvCounts.players} players?`}
+          body="This adds those teams and players. Generate fixtures from Teams when the squads are in."
+          confirmLabel="Load"
+          busy={busy}
+          danger={false}
+          onCancel={() => {
+            if (!busy) setPendingCsv(null)
+          }}
+          onConfirm={() => {
+            void loadCsv()
+          }}
+        />
+      ) : null}
     </div>
   )
 }
