@@ -45,7 +45,9 @@ function phaseLabel(phase: Phase) {
 }
 
 function fixtureLabel(type: string | null | undefined) {
-  return type === "knockout" ? "Knockout" : "Round robin"
+  if (type === "knockout") return "Knockout"
+  if (type === "pools") return "Pools"
+  return "Round robin"
 }
 
 function formatStart(value: string | null | undefined) {
@@ -157,7 +159,11 @@ export function HomePage() {
           const meta = [
             when,
             fixtureLabel(tournament.fixture_type),
-            tournament.fixture_type === "knockout" ? "Opening round" : `${tournament.rounds} round${tournament.rounds === 1 ? "" : "s"}`,
+            tournament.fixture_type === "knockout"
+              ? "Playing rounds"
+              : tournament.fixture_type === "pools"
+                ? "Pool A and B"
+                : `${tournament.rounds} round${tournament.rounds === 1 ? "" : "s"}`,
             tournament.live > 0 ? `${tournament.live} live` : `${tournament.fixtures} fixture${tournament.fixtures === 1 ? "" : "s"}`,
           ].filter(Boolean)
           return (
@@ -184,7 +190,7 @@ function CreateTournament({ onClose }: { onClose: () => void }) {
   const [subCount, setSubCount] = useState(7)
   const [startDate, setStartDate] = useState("")
   const [location, setLocation] = useState("")
-  const [fixtureType, setFixtureType] = useState<"round_robin" | "knockout">("round_robin")
+  const [fixtureType, setFixtureType] = useState<"round_robin" | "pools" | "knockout">("round_robin")
   const [rounds, setRounds] = useState(1)
   const [halfMinutes, setHalfMinutes] = useState(45)
   const [error, setError] = useState<string | null>(null)
@@ -260,6 +266,9 @@ function CreateTournament({ onClose }: { onClose: () => void }) {
             <button type="button" aria-pressed={fixtureType === "round_robin"} onClick={() => setFixtureType("round_robin")}>
               Round robin
             </button>
+            <button type="button" aria-pressed={fixtureType === "pools"} onClick={() => setFixtureType("pools")}>
+              Pools
+            </button>
             <button type="button" aria-pressed={fixtureType === "knockout"} onClick={() => setFixtureType("knockout")}>
               Knockout
             </button>
@@ -284,8 +293,10 @@ function CreateTournament({ onClose }: { onClose: () => void }) {
           </div>
           <p className="muted">
             {fixtureType === "knockout"
-              ? "Knockout schedules the opening round. Use 2, 4, 8, 16, or 32 teams."
-              : "Rounds is how many times every team plays each other."}
+              ? "Knockout pairs the teams, then each later round is built from the winners."
+              : fixtureType === "pools"
+                ? "Pool A and Pool B play among themselves. The top two from each pool meet in the semis, then the final. Rounds is how many times they meet inside the pool."
+                : "Rounds is how many times every team plays each other."}
           </p>
           {error ? <p className="error" role="alert">{error}</p> : null}
           <div className="dialog-actions">

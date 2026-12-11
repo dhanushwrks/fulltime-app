@@ -4,6 +4,7 @@ import { ConfirmDialog } from "../components/ConfirmDialog"
 import { Loader } from "../components/Loader"
 import { VectorMark } from "../components/VectorMark"
 import { parseRosterCsv, uniqueTeamNames } from "../../shared/csv"
+import { fixturePrompt } from "../../shared/fixtures"
 import { adminCall, loadBoard } from "../lib/api"
 import { useSession } from "../lib/session"
 
@@ -21,6 +22,7 @@ type Tournament = {
   player_count?: number
   sub_count?: number
   extra_minutes?: number
+  fixture_type?: string | null
 }
 type Player = { id: number; name: string; shirt_number: number | null }
 type Team = { id: number; name: string; players: Player[] }
@@ -31,6 +33,7 @@ type Desk = {
     id: number
     round: number
     status: string
+    stage?: string | null
     home_team_id?: number
     away_team_id?: number
     home: { id?: number; name: string } | null
@@ -76,7 +79,7 @@ function CreateTournament() {
   const [subCount, setSubCount] = useState(7)
   const [startDate, setStartDate] = useState("")
   const [location, setLocation] = useState("")
-  const [fixtureType, setFixtureType] = useState<"round_robin" | "knockout">("round_robin")
+  const [fixtureType, setFixtureType] = useState<"round_robin" | "pools" | "knockout">("round_robin")
   const [list, setList] = useState<Array<{ id: number; name: string }>>([])
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -131,6 +134,9 @@ function CreateTournament() {
           <button type="button" aria-pressed={fixtureType === "round_robin"} onClick={() => setFixtureType("round_robin")}>
             Round robin
           </button>
+          <button type="button" aria-pressed={fixtureType === "pools"} onClick={() => setFixtureType("pools")}>
+            Pools
+          </button>
           <button type="button" aria-pressed={fixtureType === "knockout"} onClick={() => setFixtureType("knockout")}>
             Knockout
           </button>
@@ -165,8 +171,10 @@ function CreateTournament() {
         </div>
         <p className="muted">
           {fixtureType === "knockout"
-            ? "Knockout schedules the opening round. Use 2, 4, 8, 16, or 32 teams."
-            : "Rounds is how many times every team plays each other."}{" "}
+            ? "Knockout pairs the teams, then each later round is built from the winners."
+            : fixtureType === "pools"
+              ? "Pool A and Pool B play among themselves. The top two from each pool reach the semis and final."
+              : "Rounds is how many times every team plays each other."}{" "}
           Each team can list {roster} players ({playerCount} starting and {subCount} subs). Extra time is set on each match.
         </p>
         {error ? <p className="error">{error}</p> : null}
@@ -279,6 +287,7 @@ function DeskPage({ tournamentId }: { tournamentId: number }) {
 
   if (error && !desk) return <p className="error">{error}</p>
   if (!desk) return <Loader label="Opening the desk" />
+  const prompt = fixturePrompt(desk.tournament.fixture_type, desk.teams.length, desk.matches)
 
   const starters = desk.tournament.player_count ?? 11
   const subs = desk.tournament.sub_count ?? 7
@@ -382,9 +391,10 @@ function DeskPage({ tournamentId }: { tournamentId: number }) {
       ))}
 
       <h2>Sheet</h2>
-      <button className="whistle" type="button" disabled={busy || desk.teams.length < 2} onClick={() => setGenerateOpen(true)}>
-        Generate fixtures
+      <button className="whistle" type="button" disabled={busy || !prompt.ready} onClick={() => setGenerateOpen(true)}>
+        {prompt.confirm}
       </button>
+      {!prompt.ready ? <p className="muted">{prompt.body}</p> : null}
       {desk.matches.length === 0 ? <p className="empty">Add at least two teams, then generate fixtures.</p> : null}
       {desk.matches.map((match) => (
         <Link key={match.id} className="fixture" to={`/m/${match.id}`}>
@@ -421,9 +431,9 @@ function DeskPage({ tournamentId }: { tournamentId: number }) {
       ) : null}
       {generateOpen ? (
         <ConfirmDialog
-          title="Generate fixtures?"
-          body={`This replaces every scheduled match with a round robin for ${desk.teams.length} teams. It will not run once a match has started.`}
-          confirmLabel="Generate fixtures"
+          title={prompt.title}
+          body={prompt.body}
+          confirmLabel={prompt.confirm}
           busy={busy}
           danger={false}
           onCancel={() => {

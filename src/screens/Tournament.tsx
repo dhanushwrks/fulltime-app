@@ -12,6 +12,7 @@ import { goldenBoot, goalDifference, standings } from "../lib/table"
 import { useTheme } from "../lib/theme"
 import { supabase } from "../lib/supabase"
 import { parseRosterCsv, uniqueTeamNames } from "../../shared/csv"
+import { fixturePrompt } from "../../shared/fixtures"
 import { isLive, orderSquad, tournamentStatus } from "../../shared/match"
 
 const CSV_TEMPLATE = `team,player,shirt
@@ -31,6 +32,7 @@ type MatchRow = {
   paused_at?: string | null
   home_team_id: number
   away_team_id: number
+  stage?: string | null
   home: { id?: number; name: string } | null
   away: { id?: number; name: string } | null
   score: { home: number; away: number }
@@ -160,7 +162,7 @@ function MatchesPanel({ board, now, banner }: { board: Board; now: number; banne
       {banner ? <p className="error inset">{banner}</p> : null}
       {busy ? <Loader label="Saving" compact /> : null}
       {error ? <p className="error inset">{error}</p> : null}
-      {board.matches.map((match, index) => {
+      {board.matches.map((match) => {
         const live = isLive(match.status)
         const finished = match.status === "finished"
         const upcoming = match.status === "scheduled"
@@ -173,7 +175,7 @@ function MatchesPanel({ board, now, banner }: { board: Board; now: number; banne
         return (
           <article key={match.id} className={live ? "match-card is-live" : "match-card"}>
             <div className="match-top">
-              <p>Match #{index + 1} • Group stage</p>
+              <p>{matchLabel(match, board.matches, board.tournament.fixture_type)}</p>
               {finished ? <span className="status full">Full time</span> : null}
               {live ? <span className="status live">Live{clock ? ` • ${clock}` : ""}</span> : null}
               {upcoming ? <span className="status up">Upcoming</span> : null}
@@ -251,38 +253,83 @@ function MatchesPanel({ board, now, banner }: { board: Board; now: number; banne
   )
 }
 
+function savedFixtureType(value: string | null | undefined) {
+  if (value === "knockout" || value === "pools") return value
+  return "round_robin"
+}
+
+function matchLabel(match: MatchRow, matches: MatchRow[], fixtureType: string | null | undefined) {
+  if (match.stage === "pool_a") return `Pool A · Round ${match.round}`
+  if (match.stage === "pool_b") return `Pool B · Round ${match.round}`
+  if (match.stage === "semi") return "Semi-final"
+  if (match.stage === "final") return "Final"
+  if (match.stage === "knockout" || fixtureType === "knockout") {
+    const count = matches.filter((item) => item.round === match.round && (item.stage === "knockout" || !item.stage)).length
+    if (count === 1) return "Final"
+    if (count === 2) return "Semi-final"
+    if (count === 4) return "Quarter-final"
+    return count > 1 ? `Round of ${count * 2}` : `Round ${match.round}`
+  }
+  return `Round ${match.round}`
+}
+
+function StandingsCard({ title, rows, markTop }: { title: string; rows: ReturnType<typeof standings>; markTop?: boolean }) {
+  return (
+    <section className="table-card" aria-label={title}>
+      <h2>{title}</h2>
+      <div className="stand-head">
+        <span />
+        <span />
+        <span>Team</span>
+        <span>P</span>
+        <span>W</span>
+        <span>D</span>
+        <span>L</span>
+        <span>GD</span>
+        <span>Pts</span>
+      </div>
+      {rows.map((row, index) => (
+        <div key={row.id} className={markTop && index < 2 ? "stand-row qualifies" : "stand-row"}>
+          {index === 0 ? <span className="rank-one">{index + 1}</span> : <span className="rank">{index + 1}</span>}
+          <span className="dot" style={{ background: teamColor(row.name) }} />
+          <strong>{row.name}</strong>
+          <span className="num">{row.played}</span>
+          <span className={row.won > 0 ? "num good" : "num nil"}>{row.won}</span>
+          <span className="num nil">{row.drawn}</span>
+          <span className={row.lost > 0 ? "num bad" : "num nil"}>{row.lost}</span>
+          <span className={row.gd > 0 ? "num good" : row.gd < 0 ? "num bad" : "num nil"}>{goalDifference(row.gd)}</span>
+          <span className="num pts">{row.points}</span>
+        </div>
+      ))}
+      {rows.length === 0 ? <p className="empty">No teams yet.</p> : null}
+      {markTop ? <p className="muted">Top 2 reach the semis.</p> : null}
+    </section>
+  )
+}
+
+function poolRows(board: Board, stage: "pool_a" | "pool_b") {
+  const played = board.matches.filter((match) => match.stage === stage)
+  const ids = new Set(played.flatMap((match) => [match.home_team_id, match.away_team_id]))
+  return standings(
+    board.teams.filter((team) => ids.has(team.id)),
+    played,
+  )
+}
+
 function TablePanel({ board }: { board: Board }) {
+  const pooled = board.matches.some((match) => match.stage === "pool_a" || match.stage === "pool_b")
   const table = standings(board.teams, board.matches)
   const boot = goldenBoot(board.teams, board.events)
   return (
     <div className="panel">
-      <section className="table-card" aria-label="Standings">
-        <div className="stand-head">
-          <span />
-          <span />
-          <span>Team</span>
-          <span>P</span>
-          <span>W</span>
-          <span>D</span>
-          <span>L</span>
-          <span>GD</span>
-          <span>Pts</span>
-        </div>
-        {table.map((row, index) => (
-          <div key={row.id} className="stand-row">
-            {index === 0 ? <span className="rank-one">{index + 1}</span> : <span className="rank">{index + 1}</span>}
-            <span className="dot" style={{ background: teamColor(row.name) }} />
-            <strong>{row.name}</strong>
-            <span className="num">{row.played}</span>
-            <span className={row.won > 0 ? "num good" : "num nil"}>{row.won}</span>
-            <span className="num nil">{row.drawn}</span>
-            <span className={row.lost > 0 ? "num bad" : "num nil"}>{row.lost}</span>
-            <span className={row.gd > 0 ? "num good" : row.gd < 0 ? "num bad" : "num nil"}>{goalDifference(row.gd)}</span>
-            <span className="num pts">{row.points}</span>
-          </div>
-        ))}
-        {table.length === 0 ? <p className="empty">No teams yet.</p> : null}
-      </section>
+      {pooled ? (
+        <>
+          <StandingsCard title="Pool A" rows={poolRows(board, "pool_a")} markTop />
+          <StandingsCard title="Pool B" rows={poolRows(board, "pool_b")} markTop />
+        </>
+      ) : (
+        <StandingsCard title="Table" rows={table} />
+      )}
 
       <section className="stat-card" aria-label="Golden boot">
         <header className="stat-head boot">
@@ -469,27 +516,19 @@ function TeamsPanel({ board, onSaved }: { board: Board; onSaved: () => Promise<u
         </article>
       ))}
       {isAdmin && board.teams.length >= 2 ? (
-        <div className="inset">
-        <button
-          className="go-btn"
-          type="button"
-          disabled={busy}
-          onClick={() =>
+        <FixtureButton
+          board={board}
+          busy={busy}
+          onAsk={(title, body, confirmLabel) =>
             setConfirm({
-              title: "Generate fixtures?",
-              body:
-                board.tournament.fixture_type === "knockout"
-                  ? `This replaces scheduled matches with the opening knockout round for ${board.teams.length} teams. Use 2, 4, 8, 16, or 32 teams. It will not run once a match has started.`
-                  : `This replaces every scheduled match with a round robin for ${board.teams.length} teams. It will not run once a match has started.`,
-              confirmLabel: "Generate fixtures",
+              title,
+              body,
+              confirmLabel,
               danger: false,
               payload: { action: "generateFixtures", tournamentId: board.tournament.id },
             })
           }
-        >
-          Generate fixtures
-        </button>
-        </div>
+        />
       ) : null}
       {confirm ? (
         <ConfirmDialog
@@ -795,6 +834,31 @@ function AddTeamDialog({
   )
 }
 
+function FixtureButton({
+  board,
+  busy,
+  onAsk,
+}: {
+  board: Board
+  busy: boolean
+  onAsk: (title: string, body: string, confirmLabel: string) => void
+}) {
+  const prompt = fixturePrompt(board.tournament.fixture_type, board.teams.length, board.matches)
+  return (
+    <div className="inset">
+      <button
+        className="go-btn"
+        type="button"
+        disabled={busy || !prompt.ready}
+        onClick={() => onAsk(prompt.title, prompt.body, prompt.confirm)}
+      >
+        {prompt.confirm}
+      </button>
+      {!prompt.ready ? <p className="muted">{prompt.body}</p> : null}
+    </div>
+  )
+}
+
 function PlayerForm({
   busy,
   onAdd,
@@ -848,7 +912,7 @@ function SettingsPanel({ board, onSaved }: { board: Board; onSaved: (board: Boar
   const [subCount, setSubCount] = useState(board.tournament.sub_count ?? 7)
   const [location, setLocation] = useState(board.tournament.location ?? "")
   const [startDate, setStartDate] = useState(board.tournament.start_date ?? "")
-  const [fixtureType, setFixtureType] = useState(board.tournament.fixture_type === "knockout" ? "knockout" : "round_robin")
+  const [fixtureType, setFixtureType] = useState(savedFixtureType(board.tournament.fixture_type))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [note, setNote] = useState<string | null>(null)
@@ -861,7 +925,7 @@ function SettingsPanel({ board, onSaved }: { board: Board; onSaved: (board: Boar
     setSubCount(board.tournament.sub_count ?? 7)
     setLocation(board.tournament.location ?? "")
     setStartDate(board.tournament.start_date ?? "")
-    setFixtureType(board.tournament.fixture_type === "knockout" ? "knockout" : "round_robin")
+    setFixtureType(savedFixtureType(board.tournament.fixture_type))
   }, [
     board.tournament.half_minutes,
     board.tournament.rounds,
@@ -949,6 +1013,9 @@ function SettingsPanel({ board, onSaved }: { board: Board; onSaved: (board: Boar
             <div className="segment squad-tabs" role="tablist" aria-label="Fixture type">
               <button type="button" aria-pressed={fixtureType === "round_robin"} onClick={() => setFixtureType("round_robin")}>
                 Round robin
+              </button>
+              <button type="button" aria-pressed={fixtureType === "pools"} onClick={() => setFixtureType("pools")}>
+                Pools
               </button>
               <button type="button" aria-pressed={fixtureType === "knockout"} onClick={() => setFixtureType("knockout")}>
                 Knockout

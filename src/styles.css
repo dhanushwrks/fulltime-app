@@ -261,6 +261,7 @@ a { color: inherit; }
 .stand-head { color: var(--muted); font-size: 10px; font-weight: 800; letter-spacing: 0.04em; padding-bottom: 0; }
 .stand-head span:nth-child(n + 4), .num { text-align: center; }
 .stand-row { border-top: 1px solid var(--line); font-size: 13px; }
+.stand-row.qualifies { box-shadow: inset 3px 0 0 var(--good); }
 .stand-row strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
 .rank, .rank-one { font-weight: 800; text-align: center; color: var(--muted); }
 .rank-one {
