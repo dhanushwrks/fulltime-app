@@ -387,8 +387,8 @@ type Confirm = { title: string; body: string; confirmLabel: string; danger?: boo
 
 function TeamsPanel({ board, onSaved }: { board: Board; onSaved: () => Promise<unknown> }) {
   const { isAdmin } = useSession()
-  const [editing, setEditing] = useState<number | null>(null)
-  const [playerEdit, setPlayerEdit] = useState<Player | null>(null)
+  const [openId, setOpenId] = useState<number | null>(null)
+  const [edit, setEdit] = useState<{ kind: "team"; teamId: number } | { kind: "player"; player: Player } | null>(null)
   const [addOpen, setAddOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -400,7 +400,7 @@ function TeamsPanel({ board, onSaved }: { board: Board; onSaved: () => Promise<u
     try {
       await adminCall(payload)
       await onSaved()
-      if (payload.action === "updatePlayer") setPlayerEdit(null)
+      if (payload.action === "updatePlayer" || payload.action === "updateTeam") setEdit(null)
       return true
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not save")
@@ -408,6 +408,11 @@ function TeamsPanel({ board, onSaved }: { board: Board; onSaved: () => Promise<u
     } finally {
       setBusy(false)
     }
+  }
+
+  function ask(next: Confirm) {
+    setError(null)
+    setConfirm(next)
   }
 
   return (
@@ -419,115 +424,162 @@ function TeamsPanel({ board, onSaved }: { board: Board; onSaved: () => Promise<u
           </button>
         </div>
       ) : null}
-      {busy ? <Loader label="Saving" compact /> : null}
-      {error ? <p className="error inset">{error}</p> : null}
+      {busy && !confirm ? <Loader label="Saving" compact /> : null}
+      {error && !confirm ? <p className="error inset">{error}</p> : null}
       {board.teams.length === 0 ? <p className="empty inset">No teams yet.</p> : null}
-      {board.teams.map((team) => (
-        <article key={team.id} className="team-card">
-          <header>
-            <TeamBadge name={team.name} size={52} />
-            <div className="team-id">
-              <strong>{team.name}</strong>
-              <p>
-                {team.players.length} Player{team.players.length === 1 ? "" : "s"}
-              </p>
-            </div>
-            {isAdmin ? (
-              <div className="team-actions">
-                <button
-                  type="button"
-                  className="edit-btn"
-                  aria-pressed={editing === team.id}
-                  onClick={() => setEditing(editing === team.id ? null : team.id)}
-                >
-                  <PencilIcon />
-                  Edit
-                </button>
-                <button
-                  type="button"
-                  className="trash-btn"
-                  aria-label={`Remove ${team.name}`}
-                  disabled={busy}
-                  onClick={() =>
-                    setConfirm({
-                      title: `Remove ${team.name}?`,
-                      body: "This removes the team and every player on it. This cannot be undone.",
-                      confirmLabel: "Remove team",
-                      payload: { action: "deleteTeam", teamId: team.id },
-                    })
-                  }
-                >
-                  <TrashIcon />
-                </button>
+      {board.teams.map((team) => {
+        const open = openId === team.id
+        const players = orderSquad(team.players)
+        return (
+          <article key={team.id} className={open ? "team-card open" : "team-card"}>
+            <header>
+              <button
+                type="button"
+                className="team-toggle"
+                aria-expanded={open}
+                aria-controls={`team-players-${team.id}`}
+                onClick={() => setOpenId(open ? null : team.id)}
+              >
+                <TeamBadge name={team.name} size={52} />
+                <div className="team-id">
+                  <strong>{team.name}</strong>
+                  <p>
+                    {team.players.length} Player{team.players.length === 1 ? "" : "s"}
+                  </p>
+                </div>
+                <ChevronIcon />
+              </button>
+              {isAdmin ? (
+                <div className="team-actions">
+                  <button
+                    type="button"
+                    className="edit-btn"
+                    aria-label={`Edit ${team.name}`}
+                    disabled={busy}
+                    onClick={() => setEdit({ kind: "team", teamId: team.id })}
+                  >
+                    <PencilIcon />
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    className="trash-btn"
+                    aria-label={`Remove ${team.name}`}
+                    disabled={busy}
+                    onClick={() =>
+                      ask({
+                        title: `Remove ${team.name}?`,
+                        body: "This removes the team and every player on it. This cannot be undone.",
+                        confirmLabel: "Remove team",
+                        payload: { action: "deleteTeam", teamId: team.id },
+                      })
+                    }
+                  >
+                    <TrashIcon />
+                  </button>
+                </div>
+              ) : null}
+            </header>
+            {open ? (
+              <div id={`team-players-${team.id}`}>
+                {players.length === 0 ? <p className="empty">No players yet.</p> : null}
+                {players.length > 0 ? (
+                  <ul className="roster">
+                    {players.map((player) => (
+                      <li key={player.id}>
+                        <span className="who">
+                          {player.shirt_number != null ? <em>#{player.shirt_number}</em> : null}
+                          <span className="name">{player.name}</span>
+                        </span>
+                        {isAdmin ? (
+                          <span className="roster-actions">
+                            <button
+                              type="button"
+                              className="text"
+                              disabled={busy}
+                              onClick={() => setEdit({ kind: "player", player })}
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              className="text"
+                              disabled={busy}
+                              onClick={() =>
+                                ask({
+                                  title: `Remove ${player.name}?`,
+                                  body: `${player.name} will be taken off ${team.name}.`,
+                                  confirmLabel: "Remove player",
+                                  payload: { action: "deletePlayer", playerId: player.id },
+                                })
+                              }
+                            >
+                              Delete
+                            </button>
+                          </span>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                {isAdmin ? (
+                  <PlayerForm
+                    busy={busy}
+                    onAdd={(name, shirtNumber) => run({ action: "createPlayer", teamId: team.id, name, shirtNumber })}
+                  />
+                ) : null}
               </div>
             ) : null}
-          </header>
-          <div className="chips">
-            {orderSquad(team.players).map((player) => (
-              <span key={player.id} className="chip">
-                {player.shirt_number != null ? <b>#{player.shirt_number}</b> : null}
-                {player.name}
-                {isAdmin && editing === team.id ? (
-                  <>
-                    <button
-                      type="button"
-                      className="chip-edit"
-                      disabled={busy}
-                      aria-label={`Edit ${player.name}`}
-                      onClick={() => setPlayerEdit(player)}
-                    >
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      className="chip-x"
-                      disabled={busy}
-                      aria-label={`Remove ${player.name}`}
-                      onClick={() =>
-                        setConfirm({
-                          title: `Remove ${player.name}?`,
-                          body: `${player.name} will be taken off ${team.name}.`,
-                          confirmLabel: "Remove player",
-                          payload: { action: "deletePlayer", playerId: player.id },
-                        })
-                      }
-                    >
-                      ×
-                    </button>
-                  </>
-                ) : null}
-              </span>
-            ))}
-          </div>
-          {isAdmin && editing === team.id && playerEdit?.team_id === team.id ? (
-            <PlayerForm
-              key={playerEdit.id}
-              busy={busy}
-              initialName={playerEdit.name}
-              initialShirt={playerEdit.shirt_number}
-              submitLabel="Save player"
-              onAdd={(name, shirtNumber) =>
-                run({ action: "updatePlayer", playerId: playerEdit.id, name, shirtNumber })
-              }
-              onCancel={() => setPlayerEdit(null)}
-            />
-          ) : null}
-          {isAdmin && editing === team.id ? (
-            <PlayerForm busy={busy} onAdd={(name, shirtNumber) => run({ action: "createPlayer", teamId: team.id, name, shirtNumber })} />
-          ) : null}
-        </article>
-      ))}
+          </article>
+        )
+      })}
       {isAdmin && board.teams.length >= 2 ? (
         <FixtureButton
           board={board}
           busy={busy}
           onAsk={(title, body, confirmLabel) =>
-            setConfirm({
+            ask({
               title,
               body,
               confirmLabel,
               danger: false,
               payload: { action: "generateFixtures", tournamentId: board.tournament.id },
+            })
+          }
+        />
+      ) : null}
+      {edit?.kind === "team" ? (
+        <TeamNamePrompt
+          team={board.teams.find((team) => team.id === edit.teamId) ?? null}
+          teams={board.teams}
+          busy={busy}
+          blocked={confirm != null}
+          onCancel={() => setEdit(null)}
+          onSave={(team, name) =>
+            ask({
+              title: `Save ${team.name}?`,
+              body: `The team name becomes ${name}.`,
+              confirmLabel: "Save",
+              danger: false,
+              payload: { action: "updateTeam", teamId: team.id, name },
+            })
+          }
+        />
+      ) : null}
+      {edit?.kind === "player" ? (
+        <PlayerEditPrompt
+          player={edit.player}
+          team={board.teams.find((team) => team.id === edit.player.team_id) ?? null}
+          busy={busy}
+          blocked={confirm != null}
+          onCancel={() => setEdit(null)}
+          onSave={(player, name, shirtNumber) =>
+            ask({
+              title: `Save ${player.name}?`,
+              body: playerChange(player, name, shirtNumber),
+              confirmLabel: "Save",
+              danger: false,
+              payload: { action: "updatePlayer", playerId: player.id, name, shirtNumber },
             })
           }
         />
@@ -539,12 +591,13 @@ function TeamsPanel({ board, onSaved }: { board: Board; onSaved: () => Promise<u
           confirmLabel={confirm.confirmLabel}
           busy={busy}
           danger={confirm.danger !== false}
+          error={error}
           onCancel={() => {
             if (!busy) setConfirm(null)
           }}
           onConfirm={async () => {
-            await run(confirm.payload)
-            setConfirm(null)
+            const saved = await run(confirm.payload)
+            if (saved) setConfirm(null)
           }}
         />
       ) : null}
@@ -861,6 +914,176 @@ function FixtureButton({
   )
 }
 
+function playerChange(player: Player, name: string, shirtNumber: number | null) {
+  const shirt = shirtNumber == null ? "no shirt number" : `shirt ${shirtNumber}`
+  return `${player.name} becomes ${name}, ${shirt}.`
+}
+
+function TeamNamePrompt({
+  team,
+  teams,
+  busy,
+  blocked,
+  onCancel,
+  onSave,
+}: {
+  team: Team | null
+  teams: Team[]
+  busy: boolean
+  blocked: boolean
+  onCancel: () => void
+  onSave: (team: Team, name: string) => void
+}) {
+  const [name, setName] = useState(team?.name ?? "")
+  const [error, setError] = useState<string | null>(null)
+  const titleId = "team-name-title"
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape" && !busy && !blocked) onCancel()
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [blocked, busy, onCancel])
+  if (!team) return null
+  return (
+    <div
+      className="dialog-back"
+      role="presentation"
+      onClick={() => {
+        if (!busy && !blocked) onCancel()
+      }}
+    >
+      <form
+        className="dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        onClick={(event) => event.stopPropagation()}
+        onSubmit={(event) => {
+          event.preventDefault()
+          const next = name.trim().replace(/\s+/g, " ")
+          if (!next || next.length > 60) {
+            setError("Team name is required")
+            return
+          }
+          if (teams.some((item) => item.id !== team.id && item.name.toLowerCase() === next.toLowerCase())) {
+            setError("That team name is already in this tournament")
+            return
+          }
+          if (next === team.name) {
+            onCancel()
+            return
+          }
+          setError(null)
+          onSave(team, next)
+        }}
+      >
+        <h2 id={titleId}>Edit {team.name}</h2>
+        <label className="stack-label">
+          Team name
+          <input value={name} maxLength={60} onChange={(event) => setName(event.target.value)} />
+        </label>
+        {error ? <p className="error" role="alert">{error}</p> : null}
+        <div className="dialog-actions">
+          <button type="button" className="secondary" disabled={busy} onClick={onCancel}>
+            Cancel
+          </button>
+          <button type="submit" className="go-btn" disabled={busy}>
+            Save
+          </button>
+        </div>
+      </form>
+    </div>
+  )
+}
+
+function PlayerEditPrompt({
+  player,
+  team,
+  busy,
+  blocked,
+  onCancel,
+  onSave,
+}: {
+  player: Player
+  team: Team | null
+  busy: boolean
+  blocked: boolean
+  onCancel: () => void
+  onSave: (player: Player, name: string, shirtNumber: number | null) => void
+}) {
+  const [name, setName] = useState(player.name)
+  const [shirt, setShirt] = useState(player.shirt_number == null ? "" : String(player.shirt_number))
+  const [error, setError] = useState<string | null>(null)
+  const titleId = "player-edit-title"
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape" && !busy && !blocked) onCancel()
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [blocked, busy, onCancel])
+  return (
+    <div
+      className="dialog-back"
+      role="presentation"
+      onClick={() => {
+        if (!busy && !blocked) onCancel()
+      }}
+    >
+      <form
+        className="dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        onClick={(event) => event.stopPropagation()}
+        onSubmit={(event) => {
+          event.preventDefault()
+          const next = name.trim().replace(/\s+/g, " ")
+          if (!next || next.length > 60) {
+            setError("Player name is required")
+            return
+          }
+          const shirtNumber = shirt.trim() === "" ? null : Number(shirt)
+          if (shirtNumber != null && (!Number.isInteger(shirtNumber) || shirtNumber < 1 || shirtNumber > 99)) {
+            setError("Shirt numbers are 1–99")
+            return
+          }
+          if (team?.players.some((item) => item.id !== player.id && item.shirt_number === shirtNumber && shirtNumber != null)) {
+            setError(`Shirt ${shirtNumber} is already used on ${team.name}`)
+            return
+          }
+          if (next === player.name && shirtNumber === player.shirt_number) {
+            onCancel()
+            return
+          }
+          setError(null)
+          onSave(player, next, shirtNumber)
+        }}
+      >
+        <h2 id={titleId}>Edit {player.name}</h2>
+        <label className="stack-label">
+          Player
+          <input value={name} maxLength={60} onChange={(event) => setName(event.target.value)} />
+        </label>
+        <label className="stack-label">
+          Shirt
+          <input inputMode="numeric" value={shirt} placeholder="Optional" onChange={(event) => setShirt(event.target.value)} />
+        </label>
+        {error ? <p className="error" role="alert">{error}</p> : null}
+        <div className="dialog-actions">
+          <button type="button" className="secondary" disabled={busy} onClick={onCancel}>
+            Cancel
+          </button>
+          <button type="submit" className="go-btn" disabled={busy}>
+            Save
+          </button>
+        </div>
+      </form>
+    </div>
+  )
+}
+
 function PlayerForm({
   busy,
   onAdd,
@@ -1074,6 +1297,14 @@ function BallIcon() {
     <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
       <circle cx="12" cy="12" r="7.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
       <path d="M12 6.2 13.8 9h2.6L14.8 11l1 2.8H12l-1-2.8L9.6 9h2.6z" fill="none" stroke="currentColor" strokeWidth="1.2" />
+    </svg>
+  )
+}
+
+function ChevronIcon() {
+  return (
+    <svg className="team-chevron" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+      <path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   )
 }

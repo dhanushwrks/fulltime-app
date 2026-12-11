@@ -333,7 +333,23 @@ a { color: inherit; }
 .empty.flat { margin: 0; border-radius: 0; }
 
 .team-card { padding: 16px; }
-.team-card > header { display: flex; align-items: center; gap: 10px; }
+.team-card > header { display: flex; align-items: center; gap: 8px; }
+.team-toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  padding: 0;
+}
+.team-chevron { flex: none; color: var(--muted); transition: transform 160ms ease; }
+.team-card.open .team-chevron { transform: rotate(180deg); }
+.team-card .roster { margin: 14px 0 0; }
+.team-card .roster li { min-height: 40px; }
 .team-id { flex: 1; min-width: 0; }
 .team-id strong {
   display: block;
@@ -694,6 +710,7 @@ button.abandon-btn:disabled { opacity: 0.55; }
 .draft-row .shirt { width: 64px; }
 .dialog h2 { margin: 0 0 8px; font-size: 20px; letter-spacing: -0.03em; text-transform: none; }
 .dialog p { margin: 0; color: var(--muted); }
+.dialog p.error { margin-top: 12px; color: var(--error-ink); }
 .dialog-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 16px; align-items: stretch; }
 .dialog-actions .go-btn,
 .dialog-actions .secondary,
@@ -867,6 +884,17 @@ button.abandon-btn:disabled { opacity: 0.55; }
   color: var(--yellow-ink);
 }
 .stack-label { display: grid; gap: 6px; margin-top: 12px; color: var(--muted); font-size: 13px; }
+.stack-label input {
+  width: 100%;
+  min-height: 48px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--field);
+  color: var(--ink);
+  padding: 0 12px;
+  font: inherit;
+  font-size: 16px;
+}
 .dialog textarea, .stack-label textarea {
   width: 100%;
   min-height: 88px;

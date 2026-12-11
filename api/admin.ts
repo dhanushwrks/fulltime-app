@@ -393,6 +393,32 @@ export const admin = withSupabase({ auth: "user" }, async (req, ctx) => {
     return Response.json({ team: data })
   }
 
+  if (body.action === "updateTeam") {
+    const teamId = whole(body.teamId, 1, 1_000_000_000)
+    const name = cleanName(body.name, 60)
+    if (teamId == null || !name) return fail("Team name is required")
+    const { data: team, error } = await db
+      .from("teams")
+      .select("id,tournament_id,name")
+      .eq("id", teamId)
+      .maybeSingle()
+    if (error) return fail(error.message)
+    if (!team) return fail("Unknown team", 404)
+    if (team.name.toLowerCase() !== name.toLowerCase()) {
+      const { data: namedTeams, error: namedError } = await db
+        .from("teams")
+        .select("id,name")
+        .eq("tournament_id", team.tournament_id)
+      if (namedError) return fail(namedError.message)
+      if ((namedTeams ?? []).some((row: { id: number; name: string }) => row.id !== teamId && row.name.toLowerCase() === name.toLowerCase())) {
+        return fail("That team name is already in this tournament")
+      }
+    }
+    const { error: updateError } = await db.from("teams").update({ name }).eq("id", teamId)
+    if (updateError) return fail(updateError.message)
+    return Response.json({ ok: true })
+  }
+
   if (body.action === "deleteTeam") {
     const teamId = whole(body.teamId, 1, 1_000_000_000)
     if (teamId == null) return fail("Unknown team")
