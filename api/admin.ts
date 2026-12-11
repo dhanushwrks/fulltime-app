@@ -1,8 +1,7 @@
 import { withSupabase } from "@supabase/server"
 import { parseRosterCsv } from "../shared/csv.js"
 import { roundRobin } from "../shared/fixtures.js"
-import { canEditExtra } from "../shared/match.js"
-import { refereeAction } from "../shared/referee.js"
+import { canEditExtra, eventMinute, nextPhase, PLAYING_PHASES } from "../shared/match.js"
 import { toNodeHandler } from "../server/vercel-node.js"
 
 type Action = {
@@ -33,14 +32,11 @@ function adminRole(appMetadata: Record<string, unknown> | undefined) {
 function explain(message: string) {
   if (/players_shirt_unique/i.test(message)) return "That shirt number is already used on this team"
   if (/teams_name_unique/i.test(message)) return "That team name is already in this tournament"
-  if (/match_events_kind_known|matches_status_known|match_events_substitution_shape/i.test(message)) {
-    return "The referee desk needs a database update. Run the latest SQL migrations in the Supabase SQL editor."
-  }
   if (
-    /player_count|sub_count|extra_minutes|paused_at|home_xi|away_xi|replacement_player_id/i.test(message) &&
+    /player_count|sub_count|extra_minutes/i.test(message) &&
     /does not exist|schema cache|could not find/i.test(message)
   ) {
-    return "The database is missing a match-desk column. Run the latest SQL migrations in the Supabase SQL editor."
+    return "The database is missing match extra time or team size. Run the latest SQL migration in the Supabase SQL editor."
   }
   return message
 }
@@ -412,8 +408,84 @@ export const admin = withSupabase({ auth: "user" }, async (req, ctx) => {
     return Response.json({ extraMinutes })
   }
 
-  const refereed = await refereeAction(body, db, fail)
-  if (refereed) return refereed
+  if (body.action === "whistle") {
+    const matchId = whole(body.matchId, 1, 1_000_000_000)
+    if (matchId == null) return fail("Unknown match")
+    const { data: match, error } = await db
+      .from("matches")
+      .select("id,status,started_at,extra_minutes")
+      .eq("id", matchId)
+      .maybeSingle()
+    if (error) return fail(error.message)
+    if (!match) return fail("Unknown match", 404)
+    if (match.extra_minutes == null) {
+      return fail("Extra time is missing on this match. Run the latest SQL migration in the Supabase SQL editor.")
+    }
+    const status = nextPhase(match.status, match.extra_minutes)
+    if (!status) return fail("This match is already over")
+    const now = new Date().toISOString()
+    const { error: updateError } = await db
+      .from("matches")
+      .update({
+        status,
+        started_at: match.started_at ?? now,
+        phase_started_at: now,
+      })
+      .eq("id", matchId)
+    if (updateError) return fail(updateError.message)
+    return Response.json({ status })
+  }
+
+  if (body.action === "recordEvent") {
+    const matchId = whole(body.matchId, 1, 1_000_000_000)
+    const playerId = whole(body.playerId, 1, 1_000_000_000)
+    const teamId = whole(body.teamId, 1, 1_000_000_000)
+    if (matchId == null || playerId == null || teamId == null) return fail("Pick a player")
+    if (body.kind !== "goal" && body.kind !== "yellow" && body.kind !== "red") {
+      return fail("Unknown event")
+    }
+    const { data: match, error } = await db
+      .from("matches")
+      .select("id,status,phase_started_at,home_team_id,away_team_id,extra_minutes,tournaments(half_minutes)")
+      .eq("id", matchId)
+      .maybeSingle()
+    if (error) return fail(error.message)
+    if (!match) return fail("Unknown match", 404)
+    if (!PLAYING_PHASES.has(match.status)) return fail("The whistle has this match stopped")
+    if (teamId !== match.home_team_id && teamId !== match.away_team_id) {
+      return fail("That team is not in this match")
+    }
+    if (match.extra_minutes == null) {
+      return fail("Extra time is missing on this match. Run the latest SQL migration in the Supabase SQL editor.")
+    }
+    const { data: player, error: playerError } = await db
+      .from("players")
+      .select("id,team_id")
+      .eq("id", playerId)
+      .maybeSingle()
+    if (playerError) return fail(playerError.message)
+    if (!player || player.team_id !== teamId) return fail("That player is not on this team")
+    const tournament = oneRecord(match.tournaments) as { half_minutes: number } | null
+    const minute = eventMinute(
+      match.status,
+      match.phase_started_at,
+      tournament?.half_minutes ?? 45,
+      match.extra_minutes,
+    )
+    const { data, error: insertError } = await db
+      .from("match_events")
+      .insert({
+        match_id: matchId,
+        player_id: playerId,
+        team_id: teamId,
+        kind: body.kind,
+        minute,
+      })
+      .select("id,kind,minute")
+      .single()
+    if (insertError) return fail(insertError.message)
+    return Response.json({ event: data })
+  }
 
   if (body.action === "undoEvent") {
     const matchId = whole(body.matchId, 1, 1_000_000_000)
