@@ -226,30 +226,21 @@ export function MatchPage() {
       {error ? <p className="error" role="alert">{error}</p> : null}
 
       {linedUp ? (
-        <>
-          <TeamBlock
-            title={home?.name ?? match.home?.name ?? "Home"}
-            team={home}
-            pitch={homePitch}
-            isAdmin={isAdmin}
-            busy={busy}
-            scheduled
-            starterLimit={limits.starters}
-            onLineup={(ids) => run({ action: "setLineup", matchId: match.id, teamId: match.home_team_id, playerIds: ids })}
-            onReject={note}
-          />
-          <TeamBlock
-            title={away?.name ?? match.away?.name ?? "Away"}
-            team={away}
-            pitch={awayPitch}
-            isAdmin={isAdmin}
-            busy={busy}
-            scheduled
-            starterLimit={limits.starters}
-            onLineup={(ids) => run({ action: "setLineup", matchId: match.id, teamId: match.away_team_id, playerIds: ids })}
-            onReject={note}
-          />
-        </>
+        <LineupBoard
+          homeName={home?.name ?? match.home?.name ?? "Home"}
+          awayName={away?.name ?? match.away?.name ?? "Away"}
+          home={home}
+          away={away}
+          homePitch={homePitch}
+          awayPitch={awayPitch}
+          isAdmin={isAdmin}
+          busy={busy}
+          scheduled
+          starterLimit={limits.starters}
+          onHome={(ids) => run({ action: "setLineup", matchId: match.id, teamId: match.home_team_id, playerIds: ids })}
+          onAway={(ids) => run({ action: "setLineup", matchId: match.id, teamId: match.away_team_id, playerIds: ids })}
+          onReject={note}
+        />
       ) : null}
 
       {editingExtra ? (
@@ -347,30 +338,21 @@ export function MatchPage() {
       ) : null}
 
       {!linedUp ? (
-        <>
-          <TeamBlock
-            title={home?.name ?? match.home?.name ?? "Home"}
-            team={home}
-            pitch={homePitch}
-            isAdmin={isAdmin}
-            busy={busy}
-            scheduled={false}
-            starterLimit={limits.starters}
-            onLineup={(ids) => run({ action: "setLineup", matchId: match.id, teamId: match.home_team_id, playerIds: ids })}
-            onReject={note}
-          />
-          <TeamBlock
-            title={away?.name ?? match.away?.name ?? "Away"}
-            team={away}
-            pitch={awayPitch}
-            isAdmin={isAdmin}
-            busy={busy}
-            scheduled={false}
-            starterLimit={limits.starters}
-            onLineup={(ids) => run({ action: "setLineup", matchId: match.id, teamId: match.away_team_id, playerIds: ids })}
-            onReject={note}
-          />
-        </>
+        <LineupBoard
+          homeName={home?.name ?? match.home?.name ?? "Home"}
+          awayName={away?.name ?? match.away?.name ?? "Away"}
+          home={home}
+          away={away}
+          homePitch={homePitch}
+          awayPitch={awayPitch}
+          isAdmin={isAdmin}
+          busy={busy}
+          scheduled={false}
+          starterLimit={limits.starters}
+          onHome={(ids) => run({ action: "setLineup", matchId: match.id, teamId: match.home_team_id, playerIds: ids })}
+          onAway={(ids) => run({ action: "setLineup", matchId: match.id, teamId: match.away_team_id, playerIds: ids })}
+          onReject={note}
+        />
       ) : null}
 
       {kickOpen ? (
@@ -447,8 +429,77 @@ export function MatchPage() {
   )
 }
 
+function LineupBoard({
+  homeName,
+  awayName,
+  home,
+  away,
+  homePitch,
+  awayPitch,
+  isAdmin,
+  busy,
+  scheduled,
+  starterLimit,
+  onHome,
+  onAway,
+  onReject,
+}: {
+  homeName: string
+  awayName: string
+  home: Team | undefined
+  away: Team | undefined
+  homePitch: Pitch
+  awayPitch: Pitch
+  isAdmin: boolean
+  busy: boolean
+  scheduled: boolean
+  starterLimit: number
+  onHome: (ids: number[]) => Promise<boolean>
+  onAway: (ids: number[]) => Promise<boolean>
+  onReject: (message: string) => void
+}) {
+  const [side, setSide] = useState<"home" | "away">("home")
+  return (
+    <div className="lineup-board">
+      <div className="segment squad-tabs" role="tablist" aria-label="Team">
+        <button type="button" role="tab" aria-selected={side === "home"} aria-pressed={side === "home"} onClick={() => setSide("home")}>
+          <span className="tab-name">{homeName}</span>
+          <span className="tab-count">{scheduled ? homePitch.starters.length : homePitch.on.size}</span>
+        </button>
+        <button type="button" role="tab" aria-selected={side === "away"} aria-pressed={side === "away"} onClick={() => setSide("away")}>
+          <span className="tab-name">{awayName}</span>
+          <span className="tab-count">{scheduled ? awayPitch.starters.length : awayPitch.on.size}</span>
+        </button>
+      </div>
+      <div hidden={side !== "home"}>
+        <TeamBlock
+          team={home}
+          pitch={homePitch}
+          isAdmin={isAdmin}
+          busy={busy}
+          scheduled={scheduled}
+          starterLimit={starterLimit}
+          onLineup={onHome}
+          onReject={onReject}
+        />
+      </div>
+      <div hidden={side !== "away"}>
+        <TeamBlock
+          team={away}
+          pitch={awayPitch}
+          isAdmin={isAdmin}
+          busy={busy}
+          scheduled={scheduled}
+          starterLimit={starterLimit}
+          onLineup={onAway}
+          onReject={onReject}
+        />
+      </div>
+    </div>
+  )
+}
+
 function TeamBlock({
-  title,
   team,
   pitch,
   isAdmin,
@@ -458,7 +509,6 @@ function TeamBlock({
   onLineup,
   onReject,
 }: {
-  title: string
   team: Team | undefined
   pitch: Pitch
   isAdmin: boolean
@@ -470,64 +520,60 @@ function TeamBlock({
 }) {
   const players = team?.players ?? []
   const byId = new Map(players.map((player) => [player.id, player]))
-  return (
-    <>
-      <h2 className="with-mark">
-        <TeamBadge name={title} size={28} />
-        <span>{title}</span>
-      </h2>
-      {players.length === 0 ? <p className="empty">No players on this side yet.</p> : null}
-      {isAdmin && scheduled && players.length > 0 ? (
-        <LineupDrag
-          players={players}
-          starters={pitch.starters}
-          limit={starterLimit}
-          busy={busy}
-          onSave={onLineup}
-          onReject={onReject}
-        />
-      ) : (
-        <PitchLists players={players} byId={byId} pitch={pitch} />
-      )}
-    </>
-  )
+  if (players.length === 0) return <p className="empty">No players on this side yet.</p>
+  if (isAdmin && scheduled) {
+    return (
+      <LineupDrag
+        players={players}
+        starters={pitch.starters}
+        limit={starterLimit}
+        busy={busy}
+        onSave={onLineup}
+        onReject={onReject}
+      />
+    )
+  }
+  return <PitchLists players={players} byId={byId} pitch={pitch} />
 }
 
 function PitchLists({
   players,
   byId,
   pitch,
-  hideOnPitch,
 }: {
   players: Player[]
   byId: Map<number, Player>
   pitch: Pitch
-  hideOnPitch?: boolean
 }) {
-  if (players.length === 0) return null
   const on = orderSquad(players).filter((player) => pitch.on.has(player.id))
   const bench = pitch.bench.map((id) => byId.get(id)).filter((player): player is Player => Boolean(player))
   const sent = orderSquad(players).filter((player) => pitch.sentOff.has(player.id))
+  const panes = [
+    { id: "on" as const, label: `On pitch · ${on.length}` },
+    { id: "bench" as const, label: `Bench · ${bench.length}` },
+    ...(sent.length > 0 ? [{ id: "sent" as const, label: `Sent off · ${sent.length}` }] : []),
+  ]
+  const [pane, setPane] = useState(panes[0].id)
+  const active = panes.some((item) => item.id === pane) ? pane : "on"
   return (
     <>
-      {hideOnPitch ? null : (
-        <>
-          <p className="side-label">On the pitch</p>
-          <PlayerList players={on} empty="Nobody is on the pitch." />
-        </>
-      )}
-      {sent.length > 0 ? (
-        <>
-          <p className="side-label">Sent off</p>
-          <PlayerList players={sent} tag="Off" />
-        </>
-      ) : null}
-      {bench.length > 0 ? (
-        <>
-          <p className="side-label">Bench</p>
-          <PlayerList players={bench} />
-        </>
-      ) : null}
+      <div className="segment squad-tabs" role="tablist" aria-label="Squad">
+        {panes.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            aria-selected={active === item.id}
+            aria-pressed={active === item.id}
+            onClick={() => setPane(item.id)}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+      {active === "on" ? <PlayerList players={on} empty="Nobody is on the pitch." /> : null}
+      {active === "sent" ? <PlayerList players={sent} tag="Off" /> : null}
+      {active === "bench" ? <PlayerList players={bench} empty="The bench is empty." /> : null}
     </>
   )
 }
@@ -583,6 +629,7 @@ function LineupDrag({
   const signature = starters.join(",")
   const [ids, setIds] = useState(starters)
   const [drag, setDrag] = useState<Drag | null>(null)
+  const [pane, setPane] = useState<Side>("start")
   const dragRef = useRef<Drag | null>(null)
   const saving = useRef(false)
   useEffect(() => {
@@ -622,7 +669,8 @@ function LineupDrag({
     if (to === "start") {
       if (ids.length >= cap) {
         if (ontoId == null || !ids.includes(ontoId)) {
-          onReject(`This side already has ${cap} starters. Drop onto one of them to swap.`)
+          onReject(`This side already has ${cap} starters. Open Starting and drop onto one of them to swap.`)
+          setPane("start")
           return
         }
         await commit(ids.map((item) => (item === ontoId ? id : item)))
@@ -679,29 +727,57 @@ function LineupDrag({
   const ghost = drag ? players.find((player) => player.id === drag.id) : undefined
   return (
     <div className="lineup">
-      <p className="muted">Drag a player between the starting side and the substitutes. Drop onto a starter to swap when the side is full. A short tap moves them too.</p>
-      <LineupZone
-        zone="start"
-        title={`Starting · ${starting.length} of ${cap}`}
-        players={starting}
-        hot={drag?.zone === "start"}
-        empty="Drag a starter here."
-        busy={busy}
-        draggingId={drag?.id ?? null}
-        onPointerDown={pointerDown}
-        onMove={move}
-      />
-      <LineupZone
-        zone="bench"
-        title={`Substitutes · ${bench.length}`}
-        players={bench}
-        hot={drag?.zone === "bench"}
-        empty="No substitutes."
-        busy={busy}
-        draggingId={drag?.id ?? null}
-        onPointerDown={pointerDown}
-        onMove={move}
-      />
+      <div className="segment squad-tabs" role="tablist" aria-label="Lineup">
+        <button
+          type="button"
+          role="tab"
+          data-zone="start"
+          className={drag?.zone === "start" ? "drop-tab" : undefined}
+          aria-selected={pane === "start"}
+          aria-pressed={pane === "start"}
+          onClick={() => setPane("start")}
+        >
+          Starting · {starting.length}/{cap}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          data-zone="bench"
+          className={drag?.zone === "bench" ? "drop-tab" : undefined}
+          aria-selected={pane === "bench"}
+          aria-pressed={pane === "bench"}
+          onClick={() => setPane("bench")}
+        >
+          Substitutes · {bench.length}
+        </button>
+      </div>
+      <p className="muted">Tap a player to move them. Drag onto the other tab, or onto a starter to swap.</p>
+      <div hidden={pane !== "start"}>
+        <LineupZone
+          zone="start"
+          title="Starting side"
+          players={starting}
+          hot={drag?.zone === "start"}
+          empty="Tap a substitute to add them."
+          busy={busy}
+          draggingId={drag?.id ?? null}
+          onPointerDown={pointerDown}
+          onMove={move}
+        />
+      </div>
+      <div hidden={pane !== "bench"}>
+        <LineupZone
+          zone="bench"
+          title="Substitutes"
+          players={bench}
+          hot={drag?.zone === "bench"}
+          empty="No substitutes."
+          busy={busy}
+          draggingId={drag?.id ?? null}
+          onPointerDown={pointerDown}
+          onMove={move}
+        />
+      </div>
       {ghost && drag ? (
         <div className="drag-ghost" style={{ left: drag.x, top: drag.y }}>
           {ghost.shirt_number ? `${ghost.shirt_number} ` : ""}
@@ -734,8 +810,7 @@ function LineupZone({
   onMove: (id: number, to: Side, ontoId: number | null) => void
 }) {
   return (
-    <div className={hot ? "lineup-zone hot" : "lineup-zone"} data-zone={zone}>
-      <h3>{title}</h3>
+    <div className={hot ? "lineup-zone hot" : "lineup-zone"} data-zone={zone} aria-label={title}>
       {players.length === 0 ? <p className="muted">{empty}</p> : null}
       {players.map((player) => (
         <div
