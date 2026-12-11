@@ -28,6 +28,9 @@ type MatchRow = {
   round: number
   status: string
   extra_minutes?: number
+  played_seconds?: number | null
+  first_added?: number | null
+  second_added?: number | null
   phase_started_at?: string | null
   paused_at?: string | null
   home_team_id: number
@@ -183,7 +186,15 @@ function MatchesPanel({
         const live = isLive(match.status)
         const finished = match.status === "finished"
         const upcoming = match.status === "scheduled"
-        const clock = liveClock(match.status, match.phase_started_at, half, match.extra_minutes ?? 0, match.paused_at, now)
+        const played = "played_seconds" in match ? (match.played_seconds ?? 0) : null
+        const clock = liveClock(match.status, match.phase_started_at, half, match.extra_minutes ?? 0, match.paused_at, now, played)
+        const stoppage =
+          match.status === "first_half" || match.status === "halftime"
+            ? (match.first_added ?? 0)
+            : match.status === "second_half"
+              ? (match.second_added ?? 0)
+              : 0
+        const clockText = clock ? (stoppage > 0 ? `${clock} +${stoppage}` : clock) : ""
         const goals = board.events
           .filter((event) => event.match_id === match.id && event.kind === "goal")
           .sort((a, b) => (a.minute ?? 0) - (b.minute ?? 0) || a.id - b.id)
@@ -194,7 +205,7 @@ function MatchesPanel({
             <div className="match-top">
               <p>{matchLabel(match, board.matches, board.tournament.fixture_type)}</p>
               {finished ? <span className="status full">Full time</span> : null}
-              {live ? <span className="status live">Live{clock ? ` • ${clock}` : ""}</span> : null}
+              {live ? <span className="status live">Live{clockText ? ` • ${clockText}` : ""}</span> : null}
               {upcoming ? <span className="status up">Upcoming</span> : null}
               {!finished && !live && !upcoming ? (
                 <span className="status full">{match.status === "abandoned" ? "Abandoned" : match.status}</span>

@@ -683,6 +683,17 @@ button .spinner { width: 16px; height: 16px; border-width: 2px; border-top-color
 h2.with-mark { display: flex; align-items: center; gap: 8px; text-transform: none; letter-spacing: -0.03em; font-size: 18px; color: var(--ink); }
 .clock { margin: 4px 0 8px; font-size: 22px; font-weight: 800; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
 .clock.paused { color: var(--live); }
+.clock .stoppage { margin-left: 8px; color: var(--live); font-size: 16px; }
+.added-card {
+  margin: 8px 0 12px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--card);
+}
+.added-card .kicker { margin: 0 0 8px; }
+.added-card .muted { margin: 0; font-size: 13px; line-height: 1.45; }
+.added-card .secondary { margin-top: 0; }
 .whistle-block { margin-top: 4px; }
 .whistle-block .kicker { margin-top: 8px; }
 button.ghost.wide { display: flex; width: 100%; margin-top: 8px; justify-content: center; }

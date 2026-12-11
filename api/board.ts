@@ -19,6 +19,9 @@ type MatchRow = {
   started_at: string | null
   phase_started_at: string | null
   extra_minutes?: number | null
+  played_seconds?: number | null
+  first_added?: number | null
+  second_added?: number | null
   paused_at?: string | null
   home_xi?: number[] | null
   away_xi?: number[] | null
@@ -54,7 +57,7 @@ function missingColumn(message: string) {
 
 function explain(message: string) {
   if (
-    /player_count|sub_count|extra_minutes|paused_at|home_xi|away_xi|replacement_player_id|assist_player_id|abandon_reason|start_date|location|fixture_type|stage/i.test(message) &&
+    /player_count|sub_count|extra_minutes|paused_at|home_xi|away_xi|replacement_player_id|assist_player_id|abandon_reason|start_date|location|fixture_type|stage|played_seconds|first_added|second_added/i.test(message) &&
     /does not exist|schema cache|could not find/i.test(message)
   ) {
     return "The database is missing a match-desk column. Run the latest SQL migrations in the Supabase SQL editor."
@@ -148,7 +151,7 @@ export const board = withSupabase({ auth: "publishable" }, async (req, ctx) => {
       "home:teams!matches_home_team_id_fkey(id,name)",
       "away:teams!matches_away_team_id_fkey(id,name)",
     ],
-    ["extra_minutes", "paused_at", "home_xi", "away_xi", "abandon_reason", "stage"],
+    ["extra_minutes", "paused_at", "home_xi", "away_xi", "abandon_reason", "stage", "played_seconds", "first_added", "second_added"],
   )
   if (matchResult.error) return Response.json({ message: explain(matchResult.error) }, { status: 400 })
 
