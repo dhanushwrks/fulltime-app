@@ -44,6 +44,7 @@ type EventRow = {
   team_id: number
   kind: string
   minute: number | null
+  assist_player_id?: number | null
 }
 type Board = {
   tournament: {
@@ -200,6 +201,7 @@ function MatchesPanel({ board, now, banner }: { board: Board; now: number; banne
                   <span key={goal.id} className="scorer">
                     <BallIcon />
                     {names.get(goal.player_id) ?? "Player"}
+                    {goal.assist_player_id ? `, assist ${names.get(goal.assist_player_id) ?? "Player"}` : ""}
                     {goal.minute == null ? "" : ` ${goal.minute}'`}
                   </span>
                 ))}

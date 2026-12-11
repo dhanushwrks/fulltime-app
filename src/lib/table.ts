@@ -77,7 +77,7 @@ export type BootRow = {
 }
 
 type BootTeam = { name: string; players: Array<{ id: number; name: string }> }
-type BootEvent = { player_id: number; kind: string; minute: number | null }
+type BootEvent = { player_id: number; kind: string; minute: number | null; assist_player_id?: number | null }
 
 export function goldenBoot(teams: BootTeam[], events: BootEvent[]): BootRow[] {
   const rows = new Map<number, BootRow>()
@@ -99,6 +99,10 @@ export function goldenBoot(teams: BootTeam[], events: BootEvent[]): BootRow[] {
     if (event.kind === "goal") {
       row.goals += 1
       if (event.minute != null) row.firstMinute = Math.min(row.firstMinute, event.minute)
+      if (event.assist_player_id != null) {
+        const helper = rows.get(event.assist_player_id)
+        if (helper) helper.assists += 1
+      }
     } else if (event.kind === "assist") row.assists += 1
   }
   return [...rows.values()]

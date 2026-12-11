@@ -48,6 +48,7 @@ type EventRow = {
   kind: string
   minute: number | null
   replacement_player_id?: number | null
+  assist_player_id?: number | null
 }
 type Detail = {
   tournament: {
@@ -66,7 +67,7 @@ type Pitch = ReturnType<typeof pitchState>
 type Side = "start" | "bench"
 type RecordSheet =
   | { teamId: number; step: "menu" }
-  | { teamId: number; step: "kind"; kind: "goal" | "yellow" | "red"; playerId: number | null; minute: string }
+  | { teamId: number; step: "kind"; kind: "goal" | "yellow" | "red"; playerId: number | null; assistId: number | null; minute: string }
   | { teamId: number; step: "sub"; offId: number | null; onId: number | null; minute: string }
 
 export function MatchPage() {
@@ -329,7 +330,7 @@ export function MatchPage() {
               <li key={event.id}>
                 <b className={event.kind}>{eventLabel(event.kind)}</b>
                 <VectorMark kind="player" id={event.player_id} name={names.get(event.player_id) ?? "Player"} size={28} />
-                <span className={event.kind === "substitution" ? "label wrap" : "label"}>{eventText(event, names)}</span>
+                <span className={event.kind === "substitution" || event.assist_player_id ? "label wrap" : "label"}>{eventText(event, names)}</span>
                 <em>{event.minute == null ? "" : `${event.minute}'`}</em>
               </li>
             ))}
@@ -409,8 +410,16 @@ export function MatchPage() {
           onChange={setSheet}
           onClose={() => setSheet(null)}
           onError={note}
-          onEvent={(player, kind, at) =>
-            run({ action: "recordEvent", matchId: match.id, playerId: player.id, teamId: player.team_id, kind, minute: at })
+          onEvent={(player, kind, at, assistId) =>
+            run({
+              action: "recordEvent",
+              matchId: match.id,
+              playerId: player.id,
+              teamId: player.team_id,
+              kind,
+              minute: at,
+              ...(kind === "goal" && assistId != null ? { assistId } : {}),
+            })
           }
           onSub={(offId, onId, at) =>
             run({
@@ -963,7 +972,7 @@ function TeamSheet({
   onChange: (sheet: RecordSheet) => void
   onClose: () => void
   onError: (message: string) => void
-  onEvent: (player: Player, kind: "goal" | "yellow" | "red", minute: number) => Promise<boolean>
+  onEvent: (player: Player, kind: "goal" | "yellow" | "red", minute: number, assistId: number | null) => Promise<boolean>
   onSub: (offId: number, onId: number, minute: number) => Promise<boolean>
 }) {
   const players = team?.players ?? []
@@ -981,7 +990,7 @@ function TeamSheet({
   }, [busy, onClose])
 
   function openKind(kind: "goal" | "yellow" | "red") {
-    onChange({ teamId: sheet.teamId, step: "kind", kind, playerId: null, minute: String(minuteNow) })
+    onChange({ teamId: sheet.teamId, step: "kind", kind, playerId: null, assistId: null, minute: String(minuteNow) })
   }
 
   const selected =
@@ -1039,7 +1048,7 @@ function TeamSheet({
                 onError("The minute must be from 0 to 150")
                 return
               }
-              const saved = await onEvent(player, sheet.kind, at)
+              const saved = await onEvent(player, sheet.kind, at, sheet.kind === "goal" ? sheet.assistId : null)
               if (saved) onClose()
             }}
           >
@@ -1058,7 +1067,7 @@ function TeamSheet({
                     type="button"
                     className="player-pick"
                     aria-pressed={sheet.playerId === player.id}
-                    onClick={() => onChange({ ...sheet, playerId: player.id })}
+                    onClick={() => onChange({ ...sheet, playerId: player.id, assistId: sheet.assistId === player.id ? null : sheet.assistId })}
                   >
                     <VectorMark kind="player" id={player.id} name={player.name} size={28} />
                     {player.shirt_number ? <em>{player.shirt_number}</em> : null}
@@ -1068,6 +1077,27 @@ function TeamSheet({
                 )
               })}
             </div>
+            {sheet.kind === "goal" ? (
+              <label>
+                Assist
+                <select
+                  value={sheet.assistId ?? ""}
+                  onChange={(event) => {
+                    const value = event.target.value
+                    onChange({ ...sheet, assistId: value === "" ? null : Number(value) })
+                  }}
+                >
+                  <option value="">No assist</option>
+                  {onPitch
+                    .filter((player) => player.id !== sheet.playerId)
+                    .map((player) => (
+                      <option key={player.id} value={player.id}>
+                        {player.shirt_number ? `${player.shirt_number} ${player.name}` : player.name}
+                      </option>
+                    ))}
+                </select>
+              </label>
+            ) : null}
             <label>
               Minute
               <input inputMode="numeric" value={sheet.minute} onChange={(event) => onChange({ ...sheet, minute: event.target.value })} />
@@ -1293,7 +1323,10 @@ function EventIcon({ kind }: { kind: string }) {
 }
 
 function timelineLabel(kind: string, event: EventRow, names: Map<number, string>) {
-  if (kind === "goal") return "Goal"
+  if (kind === "goal") {
+    const assist = event.assist_player_id ? names.get(event.assist_player_id) : null
+    return assist ? `Goal · assist ${assist}` : "Goal"
+  }
   if (kind === "yellow") return "Yellow card"
   if (kind === "red") return "Red card"
   if (kind === "second_yellow") return "Second yellow"
@@ -1323,6 +1356,9 @@ function eventLabel(kind: string) {
 
 function eventText(event: EventRow, names: Map<number, string>) {
   const name = names.get(event.player_id) ?? "Player"
+  if (event.kind === "goal" && event.assist_player_id) {
+    return `${name}, assist ${names.get(event.assist_player_id) ?? "Player"}`
+  }
   if (event.kind !== "substitution") return name
   const on = event.replacement_player_id ? (names.get(event.replacement_player_id) ?? "Player") : "Player"
   return `${name} off, ${on} on`
