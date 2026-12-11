@@ -8,7 +8,6 @@ await build({
     "shared/fixtures.ts",
     "shared/leaderboard.ts",
     "shared/match.ts",
-    "shared/referee.ts",
     "server/vercel-node.ts",
   ],
   outdir: ".",
