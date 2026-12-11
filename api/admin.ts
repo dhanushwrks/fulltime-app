@@ -1,7 +1,8 @@
 import { withSupabase } from "@supabase/server"
-import { parseRosterCsv } from "../shared/csv.js"
+import { parseRosterCsv, uniqueTeamNames } from "../shared/csv.js"
 import { roundRobin } from "../shared/fixtures.js"
-import { canEditExtra, eventMinute, nextPhase, PLAYING_PHASES } from "../shared/match.js"
+import { canEditExtra } from "../shared/match.js"
+import { refereeAction } from "../shared/referee.js"
 import { toNodeHandler } from "../server/vercel-node.js"
 
 type Action = {
@@ -19,6 +20,7 @@ type Action = {
   shirtNumber?: number | null
   kind?: string
   csv?: string
+  reason?: string
 }
 
 type Db = {
@@ -32,11 +34,20 @@ function adminRole(appMetadata: Record<string, unknown> | undefined) {
 function explain(message: string) {
   if (/players_shirt_unique/i.test(message)) return "That shirt number is already used on this team"
   if (/teams_name_unique/i.test(message)) return "That team name is already in this tournament"
+  if (/abandon_reason/i.test(message) && /does not exist|schema cache|could not find|check constraint|violates check/i.test(message)) {
+    return "The database is missing the abandon reason. Run the latest SQL migration in the Supabase SQL editor."
+  }
+  if (/matches_status_known/i.test(message)) {
+    return "This database cannot mark a match abandoned. Run the latest SQL migration in the Supabase SQL editor."
+  }
+  if (/match_events_kind_known|match_events_substitution_shape/i.test(message)) {
+    return "The referee desk needs a database update. Run the latest SQL migrations in the Supabase SQL editor."
+  }
   if (
-    /player_count|sub_count|extra_minutes/i.test(message) &&
+    /player_count|sub_count|extra_minutes|paused_at|home_xi|away_xi|replacement_player_id/i.test(message) &&
     /does not exist|schema cache|could not find/i.test(message)
   ) {
-    return "The database is missing match extra time or team size. Run the latest SQL migration in the Supabase SQL editor."
+    return "The database is missing a match-desk column. Run the latest SQL migrations in the Supabase SQL editor."
   }
   return message
 }
@@ -232,24 +243,43 @@ export const admin = withSupabase({ auth: "user" }, async (req, ctx) => {
       .eq("id", tournamentId)
     if (error) return fail(error.message)
     if (locked) return Response.json({ ok: true, locked: true })
+    return Response.json({ ok: true })
+  }
+
+  if (body.action === "generateFixtures") {
+    const tournamentId = whole(body.tournamentId, 1, 1_000_000_000)
+    if (tournamentId == null) return fail("Unknown tournament")
+    const { count, error: countError } = await db
+      .from("teams")
+      .select("id", { count: "exact", head: true })
+      .eq("tournament_id", tournamentId)
+    if (countError) return fail(countError.message)
+    if ((count ?? 0) < 2) return fail("Add at least two teams before generating fixtures")
     const fixtures = await syncFixtures(db, tournamentId)
     if (fixtures.error) return fail(fixtures.error)
-    return Response.json({ ok: true, ...fixtures })
+    if (fixtures.locked) return fail("A match has already started, so the fixtures stay as they are")
+    return Response.json({ ok: true, fixtures: fixtures.fixtures ?? [] })
   }
 
   if (body.action === "createTeam") {
     const tournamentId = whole(body.tournamentId, 1, 1_000_000_000)
     const name = cleanName(body.name, 60)
     if (tournamentId == null || !name) return fail("Team name is required")
+    const { data: namedTeams, error: namedError } = await db
+      .from("teams")
+      .select("name")
+      .eq("tournament_id", tournamentId)
+    if (namedError) return fail(namedError.message)
+    if ((namedTeams ?? []).some((team: { name: string }) => team.name.toLowerCase() === name.toLowerCase())) {
+      return fail("That team name is already in this tournament")
+    }
     const { data, error } = await db
       .from("teams")
       .insert({ tournament_id: tournamentId, name })
       .select("id,name")
       .single()
     if (error) return fail(error.message)
-    const fixtures = await syncFixtures(db, tournamentId)
-    if (fixtures.error) return fail(fixtures.error)
-    return Response.json({ team: data, ...fixtures })
+    return Response.json({ team: data })
   }
 
   if (body.action === "deleteTeam") {
@@ -264,9 +294,7 @@ export const admin = withSupabase({ auth: "user" }, async (req, ctx) => {
     if (!team) return fail("Unknown team", 404)
     const { error: deleteError } = await db.from("teams").delete().eq("id", teamId)
     if (deleteError) return fail(deleteError.message)
-    const fixtures = await syncFixtures(db, team.tournament_id)
-    if (fixtures.error) return fail(fixtures.error)
-    return Response.json({ ok: true, ...fixtures })
+    return Response.json({ ok: true })
   }
 
   if (body.action === "createPlayer") {
@@ -334,19 +362,19 @@ export const admin = withSupabase({ auth: "user" }, async (req, ctx) => {
       return fail("Roster size is missing. Run the team-size migration in the Supabase SQL editor.")
     }
 
+    const named = uniqueTeamNames(parsed.rows)
+    if ("error" in named) return fail(named.error)
+
     const { data: teams, error: teamError } = await db
       .from("teams")
-      .select("id,name,players(id,shirt_number)")
+      .select("id,name")
       .eq("tournament_id", tournamentId)
     if (teamError) return fail(teamError.message)
 
-    type Existing = {
-      id: number
-      name: string
-      players: Array<{ id: number; shirt_number: number | null }>
-    }
-    const existing = new Map<string, Existing>()
-    for (const team of (teams ?? []) as Existing[]) existing.set(team.name, team)
+    const clash = ((teams ?? []) as Array<{ name: string }>).find((team) =>
+      named.names.some((name) => name.toLowerCase() === team.name.toLowerCase()),
+    )
+    if (clash) return fail(`${clash.name} is already in this tournament`)
 
     const grouped = new Map<string, typeof parsed.rows>()
     for (const row of parsed.rows) {
@@ -356,40 +384,27 @@ export const admin = withSupabase({ auth: "user" }, async (req, ctx) => {
     }
 
     for (const [name, rows] of grouped) {
-      const team = existing.get(name)
-      const current = team?.players.length ?? 0
-      if (current + rows.length > tournament.player_count + tournament.sub_count) {
-        return fail(rosterMessage(name, current + rows.length, tournament.player_count, tournament.sub_count))
-      }
-      if (!team) continue
-      const shirts = new Set(
-        team.players.flatMap((player) => (player.shirt_number == null ? [] : [player.shirt_number])),
-      )
-      for (const row of rows) {
-        if (row.shirt != null && shirts.has(row.shirt)) {
-          return fail(`${name} already has shirt ${row.shirt}`)
-        }
+      if (rows.length > tournament.player_count + tournament.sub_count) {
+        return fail(rosterMessage(name, rows.length, tournament.player_count, tournament.sub_count))
       }
     }
 
-    let created = 0
+    const created = new Map<string, number>()
     for (const name of grouped.keys()) {
-      if (existing.has(name)) continue
       const { data, error } = await db
         .from("teams")
         .insert({ tournament_id: tournamentId, name })
         .select("id,name")
         .single()
       if (error) return fail(error.message)
-      existing.set(name, { id: data.id, name: data.name, players: [] })
-      created += 1
+      created.set(name, data.id)
     }
 
     const inserts = [...grouped.entries()].flatMap(([name, rows]) => {
-      const team = existing.get(name)
-      if (!team) return []
+      const teamId = created.get(name)
+      if (teamId == null) return []
       return rows.map((row) => ({
-        team_id: team.id,
+        team_id: teamId,
         name: row.player,
         shirt_number: row.shirt,
       }))
@@ -397,13 +412,10 @@ export const admin = withSupabase({ auth: "user" }, async (req, ctx) => {
     const { error: insertError } = await db.from("players").insert(inserts)
     if (insertError) return fail(insertError.message)
 
-    const fixtures = created > 0 ? await syncFixtures(db, tournamentId) : {}
-    if (fixtures.error) return fail(fixtures.error)
     return Response.json({
       ok: true,
       teams: grouped.size,
       players: inserts.length,
-      ...fixtures,
     })
   }
 
@@ -427,85 +439,6 @@ export const admin = withSupabase({ auth: "user" }, async (req, ctx) => {
     return Response.json({ extraMinutes })
   }
 
-  if (body.action === "whistle") {
-    const matchId = whole(body.matchId, 1, 1_000_000_000)
-    if (matchId == null) return fail("Unknown match")
-    const { data: match, error } = await db
-      .from("matches")
-      .select("id,status,started_at,extra_minutes")
-      .eq("id", matchId)
-      .maybeSingle()
-    if (error) return fail(error.message)
-    if (!match) return fail("Unknown match", 404)
-    if (match.extra_minutes == null) {
-      return fail("Extra time is missing on this match. Run the latest SQL migration in the Supabase SQL editor.")
-    }
-    const status = nextPhase(match.status, match.extra_minutes)
-    if (!status) return fail("This match is already over")
-    const now = new Date().toISOString()
-    const { error: updateError } = await db
-      .from("matches")
-      .update({
-        status,
-        started_at: match.started_at ?? now,
-        phase_started_at: now,
-      })
-      .eq("id", matchId)
-    if (updateError) return fail(updateError.message)
-    return Response.json({ status })
-  }
-
-  if (body.action === "recordEvent") {
-    const matchId = whole(body.matchId, 1, 1_000_000_000)
-    const playerId = whole(body.playerId, 1, 1_000_000_000)
-    const teamId = whole(body.teamId, 1, 1_000_000_000)
-    if (matchId == null || playerId == null || teamId == null) return fail("Pick a player")
-    if (body.kind !== "goal" && body.kind !== "yellow" && body.kind !== "red") {
-      return fail("Unknown event")
-    }
-    const { data: match, error } = await db
-      .from("matches")
-      .select("id,status,phase_started_at,home_team_id,away_team_id,extra_minutes,tournaments(half_minutes)")
-      .eq("id", matchId)
-      .maybeSingle()
-    if (error) return fail(error.message)
-    if (!match) return fail("Unknown match", 404)
-    if (!PLAYING_PHASES.has(match.status)) return fail("The whistle has this match stopped")
-    if (teamId !== match.home_team_id && teamId !== match.away_team_id) {
-      return fail("That team is not in this match")
-    }
-    if (match.extra_minutes == null) {
-      return fail("Extra time is missing on this match. Run the latest SQL migration in the Supabase SQL editor.")
-    }
-    const { data: player, error: playerError } = await db
-      .from("players")
-      .select("id,team_id")
-      .eq("id", playerId)
-      .maybeSingle()
-    if (playerError) return fail(playerError.message)
-    if (!player || player.team_id !== teamId) return fail("That player is not on this team")
-    const tournament = oneRecord(match.tournaments) as { half_minutes: number } | null
-    const minute = eventMinute(
-      match.status,
-      match.phase_started_at,
-      tournament?.half_minutes ?? 45,
-      match.extra_minutes,
-    )
-    const { data, error: insertError } = await db
-      .from("match_events")
-      .insert({
-        match_id: matchId,
-        player_id: playerId,
-        team_id: teamId,
-        kind: body.kind,
-        minute,
-      })
-      .select("id,kind,minute")
-      .single()
-    if (insertError) return fail(insertError.message)
-    return Response.json({ event: data })
-  }
-
   if (body.action === "undoEvent") {
     const matchId = whole(body.matchId, 1, 1_000_000_000)
     if (matchId == null) return fail("Unknown match")
@@ -522,6 +455,9 @@ export const admin = withSupabase({ auth: "user" }, async (req, ctx) => {
     if (deleteError) return fail(deleteError.message)
     return Response.json({ ok: true })
   }
+
+  const refereed = await refereeAction(body, db, fail)
+  if (refereed) return refereed
 
   return fail("Unknown action")
 })

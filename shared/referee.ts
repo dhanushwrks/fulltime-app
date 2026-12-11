@@ -23,6 +23,7 @@ type Body = {
   minute?: number
   playerIds?: number[]
   kind?: string
+  reason?: string
 }
 
 const ACTIONS = new Set(["whistle", "pause", "resume", "abandon", "setLineup", "recordEvent", "substitute"])
@@ -111,14 +112,22 @@ async function resume(body: Body, db: Db, fail: (message: string, status?: numbe
 async function abandon(body: Body, db: Db, fail: (message: string, status?: number) => Response) {
   const matchId = whole(body.matchId, 1, 1_000_000_000)
   if (matchId == null) return fail("Unknown match")
+  const reason = cleanReason(body.reason)
+  if (!reason) return fail("Say why this match is being closed (up to 200 characters)")
   const desk = await loadDesk(db, matchId)
   if ("error" in desk) return bad(desk, fail)
   const { match } = desk
   if (match.status === "finished") return fail("This match is already over")
   if (match.status === "abandoned") return fail("This match is already abandoned")
-  const updateError = await updateRow(db, "matches", matchId, { status: "abandoned", paused_at: null })
+  const updateError = await updateRow(
+    db,
+    "matches",
+    matchId,
+    { status: "abandoned", abandon_reason: reason, paused_at: null },
+    ["abandon_reason"],
+  )
   if (updateError) return fail(updateError)
-  return Response.json({ status: "abandoned" })
+  return Response.json({ status: "abandoned", abandonReason: reason })
 }
 
 async function setLineup(body: Body, db: Db, fail: (message: string, status?: number) => Response) {
@@ -301,7 +310,20 @@ function confirmedMinute(value: unknown, clock: number) {
   return whole(value, 0, 150)
 }
 
-async function updateRow(db: Db, table: string, id: number, patch: Record<string, unknown>) {
+function cleanReason(value: unknown) {
+  if (typeof value !== "string") return null
+  const reason = value.trim().replace(/\s+/g, " ")
+  if (reason.length < 1 || reason.length > 200) return null
+  return reason
+}
+
+async function updateRow(
+  db: Db,
+  table: string,
+  id: number,
+  patch: Record<string, unknown>,
+  keep: string[] = [],
+) {
   const next = { ...patch }
   let lastError = "Could not save"
   for (;;) {
@@ -310,7 +332,7 @@ async function updateRow(db: Db, table: string, id: number, patch: Record<string
     if (!error) return null
     lastError = error.message as string
     const missing = missingColumn(lastError)
-    if (!missing || !Object.prototype.hasOwnProperty.call(next, missing)) return lastError
+    if (!missing || !Object.prototype.hasOwnProperty.call(next, missing) || keep.includes(missing)) return lastError
     delete next[missing]
   }
 }

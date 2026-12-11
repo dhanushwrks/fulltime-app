@@ -64,6 +64,18 @@ export function parseRosterCsv(text: string): { rows: RosterRow[] } | { error: s
   return { rows }
 }
 
+/** Team names in one file, rejecting spellings that differ only by case. */
+export function uniqueTeamNames(rows: RosterRow[]): { names: string[] } | { error: string } {
+  const seen = new Map<string, string>()
+  for (const row of rows) {
+    const key = row.team.toLowerCase()
+    const prior = seen.get(key)
+    if (prior && prior !== row.team) return { error: `${prior} and ${row.team} are the same team` }
+    seen.set(key, row.team)
+  }
+  return { names: [...seen.values()] }
+}
+
 function splitCsvLine(line: string) {
   const cells: string[] = []
   let current = ""
