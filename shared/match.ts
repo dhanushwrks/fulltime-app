@@ -258,7 +258,6 @@ export function pitchState(
   const starters = startingIds(players, starterLimit, named)
   const on = new Set(starters)
   const sentOff = new Set<number>()
-  const subbedOff = new Set<number>()
   let substitutions = 0
   for (const event of events) {
     if (event.team_id !== teamId) continue
@@ -267,19 +266,20 @@ export function pitchState(
       on.delete(event.player_id)
     } else if (event.kind === "substitution") {
       substitutions += 1
-      subbedOff.add(event.player_id)
+      if (sentOff.has(event.player_id)) continue
       on.delete(event.player_id)
-      if (event.replacement_player_id != null) on.add(event.replacement_player_id)
+      if (event.replacement_player_id != null && !sentOff.has(event.replacement_player_id)) {
+        on.add(event.replacement_player_id)
+      }
     }
   }
   const bench = orderSquad(players)
     .map((player) => player.id)
-    .filter((id) => !on.has(id) && !sentOff.has(id) && !subbedOff.has(id))
+    .filter((id) => !on.has(id) && !sentOff.has(id))
   return {
     starters,
     on,
     sentOff,
-    subbedOff,
     bench,
     substitutions,
     playingShort: sentOff.size > 0 && on.size < starters.length,
@@ -308,7 +308,6 @@ export function refuseCard(input: {
   if (input.pausedAt) return "The clock is paused"
   const pitch = pitchState(input.players, input.teamId, input.events, input.starterLimit, input.named)
   if (pitch.sentOff.has(input.playerId)) return "That player has been sent off"
-  if (pitch.subbedOff.has(input.playerId)) return "That player is off and cannot come back"
   if (!pitch.on.has(input.playerId)) return "That player is not on the pitch"
   return null
 }
@@ -322,7 +321,6 @@ export function refuseSub(input: {
   events: DeskEvent[]
   teamId: number
   starterLimit: number
-  subLimit: number
   named: number[] | null
 }) {
   if (input.status === "abandoned") return "This match is abandoned"
@@ -332,12 +330,9 @@ export function refuseSub(input: {
   const pitch = pitchState(input.players, input.teamId, input.events, input.starterLimit, input.named)
   if (pitch.sentOff.has(input.offId)) return "A sent-off player cannot be substituted. The side plays short."
   if (!pitch.on.has(input.offId)) return "That player is not on the pitch"
-  if (pitch.sentOff.has(input.onId) || pitch.subbedOff.has(input.onId)) return "That player cannot come back on"
+  if (pitch.sentOff.has(input.onId)) return "A sent-off player cannot come back on"
   if (pitch.on.has(input.onId)) return "That player is already on the pitch"
-  if (!pitch.bench.includes(input.onId)) return "Pick a substitute from the bench"
-  if (pitch.substitutions >= input.subLimit) {
-    return `This side has used all ${input.subLimit} substitutions`
-  }
+  if (!pitch.bench.includes(input.onId)) return "Pick a player from the bench"
   return null
 }
 

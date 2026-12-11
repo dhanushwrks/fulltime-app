@@ -289,7 +289,6 @@ async function substitute(body: Body, db: Db, fail: (message: string, status?: n
     events,
     teamId,
     starterLimit: limits.starters,
-    subLimit: limits.subs,
     named,
   })
   if (blocked) return fail(blocked)

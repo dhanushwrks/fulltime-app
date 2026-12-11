@@ -460,7 +460,6 @@ export function MatchPage() {
           team={sheet.teamId === match.home_team_id ? home : away}
           pitch={sheet.teamId === match.home_team_id ? homePitch : awayPitch}
           events={events.filter((event) => event.team_id === sheet.teamId)}
-          subLimit={limits.subs}
           canScore={scoring}
           canSub={stopping}
           onChange={setSheet}
@@ -986,7 +985,6 @@ function TeamSheet({
   team,
   pitch,
   events,
-  subLimit,
   canScore,
   canSub,
   onChange,
@@ -1008,7 +1006,6 @@ function TeamSheet({
   team: Team | undefined
   pitch: Pitch
   events: EventRow[]
-  subLimit: number
   canScore: boolean
   canSub: boolean
   onChange: (sheet: RecordSheet) => void
@@ -1024,7 +1021,6 @@ function TeamSheet({
   const byId = new Map(players.map((player) => [player.id, player]))
   const onPitch = orderSquad(players.filter((player) => pitch.on.has(player.id)))
   const bench = orderSquad(pitch.bench.map((id) => byId.get(id)).filter((player): player is Player => Boolean(player)))
-  const subsLeft = Math.max(0, subLimit - pitch.substitutions)
   const titleId = "team-sheet-title"
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -1066,13 +1062,13 @@ function TeamSheet({
             <button
               type="button"
               className="choice sub"
-              disabled={busy || !canSub || subsLeft < 1}
+              disabled={busy || !canSub || onPitch.length < 1 || bench.length < 1}
               onClick={() => onChange({ teamId: sheet.teamId, step: "sub", offId: null, onId: null, minute: String(minuteNow) })}
             >
               Substitute
             </button>
             {!canSub ? <p className="muted">Substitutions are only during the match.</p> : null}
-            {canSub && subsLeft < 1 ? <p className="muted">This side has used all {subLimit} substitutions.</p> : null}
+            {canSub && bench.length < 1 ? <p className="muted">Nobody is on the bench.</p> : null}
             <button type="button" className="ghost wide" onClick={onClose}>
               Cancel
             </button>
@@ -1195,7 +1191,7 @@ function TeamSheet({
                 </button>
               ))}
             </div>
-            <p className="side-label">Coming on · {subsLeft} left</p>
+            <p className="side-label">Coming on</p>
             <div className="pick-list">
               {bench.length === 0 ? <p className="empty">No substitutes left on the bench.</p> : null}
               {bench.map((player) => (
@@ -1212,7 +1208,7 @@ function TeamSheet({
                 </button>
               ))}
             </div>
-            <p className="muted">A sent-off player cannot be replaced. The side plays short.</p>
+            <p className="muted">Rolling subs. A player who comes off can come back on. A sent-off player stays off, and the side plays short.</p>
             <label>
               Time
               <input
@@ -1221,7 +1217,7 @@ function TeamSheet({
                 onChange={(event) => onChange({ ...sheet, minute: event.target.value, timeEdited: true })}
               />
             </label>
-            <button className="whistle" type="submit" disabled={busy || subsLeft < 1}>
+            <button className="whistle" type="submit" disabled={busy}>
               Substitute
             </button>
             <button type="button" className="ghost wide" onClick={() => onChange({ teamId: sheet.teamId, step: "menu" })}>
