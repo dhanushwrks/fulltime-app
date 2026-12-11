@@ -126,6 +126,14 @@ export function isOver(status: string) {
   return status === "finished" || status === "abandoned"
 }
 
+export type TournamentPhase = "upcoming" | "inprogress" | "completed"
+
+export function tournamentStatus(matches: Array<{ status: string }>): TournamentPhase {
+  if (!matches.some((match) => match.status !== "scheduled")) return "upcoming"
+  if (matches.some((match) => !isOver(match.status))) return "inprogress"
+  return "completed"
+}
+
 export function openPlay(status: string, pausedAt: string | null | undefined) {
   return PLAYING_PHASES.has(status) && !pausedAt
 }

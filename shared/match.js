@@ -108,6 +108,11 @@ function isLive(status) {
 function isOver(status) {
   return status === "finished" || status === "abandoned";
 }
+function tournamentStatus(matches) {
+  if (!matches.some((match) => match.status !== "scheduled")) return "upcoming";
+  if (matches.some((match) => !isOver(match.status))) return "inprogress";
+  return "completed";
+}
 function openPlay(status, pausedAt) {
   return PLAYING_PHASES.has(status) && !pausedAt;
 }
@@ -226,5 +231,6 @@ export {
   startingIds,
   storedCardKind,
   substitutionsOpen,
+  tournamentStatus,
   whistleLabel
 };

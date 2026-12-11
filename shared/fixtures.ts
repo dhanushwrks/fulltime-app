@@ -44,3 +44,15 @@ export function roundRobin(teamIds: number[], legs: number): FixtureSlot[] {
 
   return fixtures
 }
+
+/** Opening round of a single-elimination bracket. Team count must be a power of two. */
+export function knockoutRound(teamIds: number[]): FixtureSlot[] {
+  const fixtures: FixtureSlot[] = []
+  for (let index = 0; index < teamIds.length; index += 2) {
+    const home = teamIds[index]
+    const away = teamIds[index + 1]
+    if (home == null || away == null) continue
+    fixtures.push({ round: 1, home, away })
+  }
+  return fixtures
+}
