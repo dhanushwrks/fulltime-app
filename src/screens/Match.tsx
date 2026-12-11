@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type PointerEvent } from "react"
-import { Link, useParams } from "react-router-dom"
+import { Link, useNavigate, useParams } from "react-router-dom"
 import { ConfirmDialog } from "../components/ConfirmDialog"
 import { Console } from "../components/Console"
 import { Loader, Spinner } from "../components/Loader"
@@ -72,6 +72,7 @@ type RecordSheet =
 
 export function MatchPage() {
   const { id } = useParams()
+  const navigate = useNavigate()
   const matchId = Number(id)
   const { isAdmin } = useSession()
   const [detail, setDetail] = useState<Detail | null>(null)
@@ -81,6 +82,7 @@ export function MatchPage() {
   const [abandonReason, setAbandonReason] = useState("")
   const [abandonOpen, setAbandonOpen] = useState(false)
   const [kickOpen, setKickOpen] = useState(false)
+  const [cancelOpen, setCancelOpen] = useState(false)
   const [sheet, setSheet] = useState<RecordSheet | null>(null)
   const holdError = useRef(false)
   const loadGen = useRef(0)
@@ -293,17 +295,23 @@ export function MatchPage() {
               {paused ? "Resume clock" : "Pause clock"}
             </button>
           ) : null}
-          <button
-            className="abandon-btn"
-            type="button"
-            disabled={busy}
-            onClick={() => {
-              setAbandonReason("")
-              setAbandonOpen(true)
-            }}
-          >
-            Abandon match
-          </button>
+          {match.status === "scheduled" ? (
+            <button className="ghost wide" type="button" disabled={busy} onClick={() => setCancelOpen(true)}>
+              Cancel match
+            </button>
+          ) : (
+            <button
+              className="abandon-btn"
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setAbandonReason("")
+                setAbandonOpen(true)
+              }}
+            >
+              Abandon match
+            </button>
+          )}
         </div>
       ) : null}
 
@@ -356,6 +364,23 @@ export function MatchPage() {
         />
       ) : null}
 
+      {cancelOpen ? (
+        <ConfirmDialog
+          title="Cancel this match?"
+          body="It leaves the fixture list. This is only for a match that has not started."
+          confirmLabel="Cancel match"
+          busy={busy}
+          onCancel={() => {
+            if (!busy) setCancelOpen(false)
+          }}
+          onConfirm={() => {
+            void run({ action: "cancelMatch", matchId: match.id }).then((saved) => {
+              if (saved) navigate(`/t/${detail.tournament.id}`)
+              else setCancelOpen(false)
+            })
+          }}
+        />
+      ) : null}
       {kickOpen ? (
         <ConfirmDialog
           title="Kick off?"
@@ -638,7 +663,6 @@ function LineupDrag({
   const signature = starters.join(",")
   const [ids, setIds] = useState(starters)
   const [drag, setDrag] = useState<Drag | null>(null)
-  const [pane, setPane] = useState<Side>("start")
   const dragRef = useRef<Drag | null>(null)
   const saving = useRef(false)
   useEffect(() => {
@@ -678,8 +702,7 @@ function LineupDrag({
     if (to === "start") {
       if (ids.length >= cap) {
         if (ontoId == null || !ids.includes(ontoId)) {
-          onReject(`This side already has ${cap} starters. Open Starting and drop onto one of them to swap.`)
-          setPane("start")
+          onReject(`This side already has ${cap} starters. Send one to the bench, or drag this player onto a starter to swap.`)
           return
         }
         await commit(ids.map((item) => (item === ontoId ? id : item)))
@@ -736,48 +759,22 @@ function LineupDrag({
   const ghost = drag ? players.find((player) => player.id === drag.id) : undefined
   return (
     <div className="lineup">
-      <div className="segment squad-tabs" role="tablist" aria-label="Lineup">
-        <button
-          type="button"
-          role="tab"
-          data-zone="start"
-          className={drag?.zone === "start" ? "drop-tab" : undefined}
-          aria-selected={pane === "start"}
-          aria-pressed={pane === "start"}
-          onClick={() => setPane("start")}
-        >
-          Starting · {starting.length}/{cap}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          data-zone="bench"
-          className={drag?.zone === "bench" ? "drop-tab" : undefined}
-          aria-selected={pane === "bench"}
-          aria-pressed={pane === "bench"}
-          onClick={() => setPane("bench")}
-        >
-          Substitutes · {bench.length}
-        </button>
-      </div>
-      <p className="muted">Tap a player to move them. Drag onto the other tab, or onto a starter to swap.</p>
-      <div hidden={pane !== "start"}>
+      <p className="muted">Use Bench or Play to move a player. Drag onto the other group, or onto a starter to swap.</p>
+      <div className="lineup-zones">
         <LineupZone
           zone="start"
-          title="Starting side"
+          title={`Starting · ${starting.length}/${cap}`}
           players={starting}
           hot={drag?.zone === "start"}
-          empty="Tap a substitute to add them."
+          empty="Tap Play on a substitute to add them."
           busy={busy}
           draggingId={drag?.id ?? null}
           onPointerDown={pointerDown}
           onMove={move}
         />
-      </div>
-      <div hidden={pane !== "bench"}>
         <LineupZone
           zone="bench"
-          title="Substitutes"
+          title={`Substitutes · ${bench.length}`}
           players={bench}
           hot={drag?.zone === "bench"}
           empty="No substitutes."
@@ -820,22 +817,16 @@ function LineupZone({
 }) {
   return (
     <div className={hot ? "lineup-zone hot" : "lineup-zone"} data-zone={zone} aria-label={title}>
+      <h3>{title}</h3>
       {players.length === 0 ? <p className="muted">{empty}</p> : null}
       {players.map((player) => (
         <div
           key={player.id}
           className={draggingId === player.id ? "drag-row lifting" : "drag-row"}
           data-player-id={player.id}
-          role="button"
-          tabIndex={0}
-          aria-label={`${player.name}, ${zone === "start" ? "starting" : "substitute"}. Drag or press to move.`}
-          onPointerDown={(event) => onPointerDown(event, player.id, zone)}
-          onKeyDown={(event) => {
-            if (busy) return
-            if (event.key === "Enter" || event.key === " ") {
-              event.preventDefault()
-              onMove(player.id, zone === "start" ? "bench" : "start", null)
-            }
+          onPointerDown={(event) => {
+            if (event.target instanceof Element && event.target.closest("button")) return
+            onPointerDown(event, player.id, zone)
           }}
         >
           <span className="grip" aria-hidden="true">
@@ -844,6 +835,14 @@ function LineupZone({
           <VectorMark kind="player" id={player.id} name={player.name} size={28} />
           {player.shirt_number ? <em>{player.shirt_number}</em> : null}
           <span className="name">{player.name}</span>
+          <button
+            type="button"
+            className="move-btn"
+            disabled={busy}
+            onClick={() => onMove(player.id, zone === "start" ? "bench" : "start", null)}
+          >
+            {zone === "start" ? "Bench" : "Play"}
+          </button>
         </div>
       ))}
     </div>

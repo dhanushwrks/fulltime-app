@@ -126,18 +126,34 @@ export function TournamentPage() {
       ) : null}
       {board && panel === "settings" ? <SettingsPanel board={board} onSaved={(next) => setBoard(next)} /> : null}
       {board && panel !== "table" && panel !== "teams" && panel !== "settings" ? (
-        <MatchesPanel board={board} now={now} banner={error} />
+        <MatchesPanel
+          board={board}
+          now={now}
+          banner={error}
+          onChanged={() => loadBoard(tournamentId).then((body) => setBoard(body as Board))}
+        />
       ) : null}
     </Console>
   )
 }
 
-function MatchesPanel({ board, now, banner }: { board: Board; now: number; banner: string | null }) {
+function MatchesPanel({
+  board,
+  now,
+  banner,
+  onChanged,
+}: {
+  board: Board
+  now: number
+  banner: string | null
+  onChanged: () => Promise<unknown>
+}) {
   const navigate = useNavigate()
   const { isAdmin } = useSession()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [pendingKick, setPendingKick] = useState<number | null>(null)
+  const [pendingCancel, setPendingCancel] = useState<number | null>(null)
   const names = new Map(board.teams.flatMap((team) => team.players.map((player) => [player.id, player.name])))
   const half = board.tournament.half_minutes ?? 45
 
@@ -215,6 +231,9 @@ function MatchesPanel({ board, now, banner }: { board: Board; now: number; banne
                 <button className="go-btn" type="button" disabled={busy} onClick={() => setPendingKick(match.id)}>
                   Kick Off Match
                 </button>
+                <button className="ghost wide" type="button" disabled={busy} onClick={() => setPendingCancel(match.id)}>
+                  Cancel match
+                </button>
               </>
             ) : null}
             {upcoming && !isAdmin ? (
@@ -235,6 +254,30 @@ function MatchesPanel({ board, now, banner }: { board: Board; now: number; banne
           </article>
         )
       })}
+      {pendingCancel != null ? (
+        <ConfirmDialog
+          title="Cancel this match?"
+          body="It leaves the fixture list. This is only for a match that has not started."
+          confirmLabel="Cancel match"
+          busy={busy}
+          onCancel={() => {
+            if (!busy) setPendingCancel(null)
+          }}
+          onConfirm={() => {
+            const matchId = pendingCancel
+            setBusy(true)
+            setError(null)
+            void adminCall({ action: "cancelMatch", matchId })
+              .then(() => onChanged())
+              .then(() => setPendingCancel(null))
+              .catch((reason: unknown) => {
+                setError(reason instanceof Error ? reason.message : "Could not cancel the match")
+                setPendingCancel(null)
+              })
+              .finally(() => setBusy(false))
+          }}
+        />
+      ) : null}
       {pendingKick != null ? (
         <ConfirmDialog
           title="Kick off this match?"

@@ -556,6 +556,18 @@ export const admin = withSupabase({ auth: "user" }, async (req, ctx) => {
     })
   }
 
+  if (body.action === "cancelMatch") {
+    const matchId = whole(body.matchId, 1, 1_000_000_000)
+    if (matchId == null) return fail("Unknown match")
+    const { data: match, error } = await db.from("matches").select("id,status").eq("id", matchId).maybeSingle()
+    if (error) return fail(error.message)
+    if (!match) return fail("Unknown match", 404)
+    if (match.status !== "scheduled") return fail("Only a match that has not started can be cancelled")
+    const { error: deleteError } = await db.from("matches").delete().eq("id", matchId)
+    if (deleteError) return fail(deleteError.message)
+    return Response.json({ ok: true })
+  }
+
   if (body.action === "setMatchExtra") {
     const matchId = whole(body.matchId, 1, 1_000_000_000)
     const extraMinutes = whole(body.extraMinutes, 0, 30)
